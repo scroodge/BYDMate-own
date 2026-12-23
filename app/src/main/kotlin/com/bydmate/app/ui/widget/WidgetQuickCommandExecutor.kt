@@ -9,6 +9,10 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.delay
+
+private const val SEAT_HEAT_READ_RETRIES = 3
+private const val SEAT_HEAT_READ_RETRY_DELAY_MS = 250L
 
 /** Local, explicit actions from the floating widget; they use direct autoservice writes only. */
 @Singleton
@@ -27,6 +31,8 @@ class WidgetQuickCommandExecutor @Inject constructor(
      */
     suspend fun readQuickControlStates(): Map<WidgetQuickControl, Boolean?> {
         if (!adbClient.isConnected() && adbClient.connect().isFailure) return emptyMap()
+        // Interior light has no read-back fid, so it is intentionally omitted here: WidgetController
+        // merges this map into the current states and keeps the optimistic value from the last write.
         val reads = listOfNotNull(
             AutoserviceActuation.DRIVER_SEAT_HEAT_OFF.readBack,
             AutoserviceActuation.PASSENGER_SEAT_HEAT_OFF.readBack,
@@ -59,6 +65,12 @@ class WidgetQuickCommandExecutor @Inject constructor(
                 else AutoserviceActuation.PASSENGER_SEAT_HEAT_OFF,
                 "Подогрев пассажира",
             )
+            WidgetQuickControl.INTERIOR_LIGHT -> Triple(
+                "interior_light",
+                if (enabled) AutoserviceActuation.INTERIOR_LIGHT_ON
+                else AutoserviceActuation.INTERIOR_LIGHT_OFF,
+                "Плафоны салона",
+            )
         }
         val data = TrackingService.lastData.value
         // The widget is pressed by someone sitting in the car, so seat heat is a comfort toggle
@@ -71,12 +83,25 @@ class WidgetQuickCommandExecutor @Inject constructor(
 
         if (!adbClient.isConnected() && adbClient.connect().isFailure) return Result.Failed
         val outcome = adbClient.executeAutoserviceActuation(action) ?: return Result.Failed
-        if (!outcome.accepted || outcome.verified == false) return Result.Failed
-        return if (outcome.accepted) {
-            Result.Sent("$label: ${if (enabled) "включено" else "выключено"}")
-        } else {
-            Result.Failed
+        if (!outcome.accepted) return Result.Failed
+        if (outcome.verified == false &&
+            (control == WidgetQuickControl.DRL || !waitForSeatHeatState(action))
+        ) {
+            return Result.Failed
         }
+        return Result.Sent("$label: ${if (enabled) "включено" else "выключено"}")
+    }
+
+    private suspend fun waitForSeatHeatState(action: AutoserviceActuation): Boolean {
+        val read = action.readBack ?: return false
+        val expected = action.expectedReadBack ?: return false
+        val reads = listOf(read)
+        // Autoservice can acknowledge the write before the seat controller reports its new level.
+        repeat(SEAT_HEAT_READ_RETRIES) {
+            delay(SEAT_HEAT_READ_RETRY_DELAY_MS)
+            if (adbClient.execAutoserviceReads(reads)?.firstOrNull() == expected) return true
+        }
+        return false
     }
 }
 

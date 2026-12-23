@@ -1,6 +1,8 @@
 package com.bydmate.app.data.autoservice
 
 import androidx.test.core.app.ApplicationProvider
+import com.bydmate.app.ui.widget.WidgetQuickCommandExecutor
+import com.bydmate.app.ui.widget.WidgetQuickControl
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -129,6 +131,80 @@ class AdbOnDeviceClientTest {
     }
 
     @Test
+    fun `widget retries a stale seat heat read without resending the command`() = runTest {
+        val write = "service call autoservice 6 i32 1023 i32 1125122068 i32 1"
+        val read = "service call autoservice 5 i32 1023 i32 1335885835"
+        val retryRead = "echo @vfas0;$read"
+        val fake = FakeProtocol(execResponses = mapOf(
+            write to "Result: Parcel(00000001)",
+            read to "Result: Parcel(00000000 00000003   '........')",
+            retryRead to "@vfas0\nResult: Parcel(00000000 00000001   '........')",
+        ))
+        val widget = WidgetQuickCommandExecutor(newClient(fake))
+
+        val result = widget.set(WidgetQuickControl.DRIVER_SEAT_HEAT, enabled = false)
+
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев водителя: выключено"), result)
+        assertEquals(listOf(write, read, retryRead), fake.execCalls)
+    }
+
+    @Test
+    fun `widget interior light toggle writes fixed fid without read back`() = runTest {
+        val writeOn = "service call autoservice 6 i32 1023 i32 1330643002 i32 2"
+        val writeOff = "service call autoservice 6 i32 1023 i32 1330643002 i32 1"
+        val fake = FakeProtocol(execResponses = mapOf(
+            writeOn to "Result: Parcel(00000001)",
+            writeOff to "Result: Parcel(00000001)",
+        ))
+        val widget = WidgetQuickCommandExecutor(newClient(fake))
+
+        val on = widget.set(WidgetQuickControl.INTERIOR_LIGHT, enabled = true)
+        val off = widget.set(WidgetQuickControl.INTERIOR_LIGHT, enabled = false)
+
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Плафоны салона: включено"), on)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Плафоны салона: выключено"), off)
+        assertEquals(listOf(writeOn, writeOff), fake.execCalls)
+    }
+
+    @Test
+    fun `interior light action is accepted without read back`() = runTest {
+        val write = "service call autoservice 6 i32 1023 i32 1330643002 i32 2"
+        val fake = FakeProtocol(execResponses = mapOf(write to "Result: Parcel(00000001)"))
+        val client = newClient(fake)
+        client.connect()
+
+        val result = client.executeAutoserviceActuation(AutoserviceActuation.INTERIOR_LIGHT_ON)
+
+        assertEquals(AutoserviceActuationResult(accepted = true, verified = null), result)
+        assertEquals(listOf(write), fake.execCalls)
+    }
+
+    @Test
+    fun `quick control state read does not overwrite interior light without read back`() = runTest {
+        val reads = "echo @vfas0;service call autoservice 5 i32 1023 i32 1335885835;" +
+            "echo @vfas1;service call autoservice 5 i32 1023 i32 1335885843;" +
+            "echo @vfas2;service call autoservice 5 i32 1004 i32 985661476"
+        val fake = FakeProtocol(execResponses = mapOf(
+            reads to "@vfas0\nResult: Parcel(00000000 00000001   '........')\n" +
+                "@vfas1\nResult: Parcel(00000000 00000001   '........')\n" +
+                "@vfas2\nResult: Parcel(00000000 00000002   '........')",
+        ))
+        val widget = WidgetQuickCommandExecutor(newClient(fake))
+
+        val states = widget.readQuickControlStates()
+
+        assertEquals(
+            mapOf(
+                WidgetQuickControl.DRIVER_SEAT_HEAT to false,
+                WidgetQuickControl.PASSENGER_SEAT_HEAT to false,
+                WidgetQuickControl.DRL to false,
+            ),
+            states,
+        )
+        assertNull(states[WidgetQuickControl.INTERIOR_LIGHT])
+    }
+
+    @Test
     fun `diagnostic AUTO write remains a fixed set fid with read back`() = runTest {
         val write = "service call autoservice 6 i32 1000 i32 501219352 i32 0"
         val read = "service call autoservice 5 i32 1000 i32 1077936146"
@@ -141,6 +217,57 @@ class AdbOnDeviceClientTest {
         val result = client.executeAutoserviceActuation(AutoserviceActuation.AC_AUTO)
 
         assertEquals(AutoserviceActuationResult(true, true, 0), result)
+    }
+
+    @Test
+    fun `front defrost action writes fixed fid and verifies read back`() = runTest {
+        val write = "service call autoservice 6 i32 1000 i32 501219362 i32 1"
+        val read = "service call autoservice 5 i32 1000 i32 1077936150"
+        val fake = FakeProtocol(execResponses = mapOf(
+            write to "Result: Parcel(00000001)",
+            read to "Result: Parcel(00000000 00000001   '........')",
+        ))
+        val client = newClient(fake)
+        client.connect()
+
+        val result = client.executeAutoserviceActuation(AutoserviceActuation.AC_FRONT_DEFROST_ON)
+
+        assertEquals(AutoserviceActuationResult(true, true, 1), result)
+        assertEquals(listOf(write, read), fake.execCalls)
+    }
+
+    @Test
+    fun `wiper service action writes fixed fid and verifies read back`() = runTest {
+        val write = "service call autoservice 6 i32 1023 i32 1330642972 i32 1"
+        val read = "service call autoservice 5 i32 1023 i32 1196425244"
+        val fake = FakeProtocol(execResponses = mapOf(
+            write to "Result: Parcel(00000001)",
+            read to "Result: Parcel(00000000 00000001   '........')",
+        ))
+        val client = newClient(fake)
+        client.connect()
+
+        val result = client.executeAutoserviceActuation(AutoserviceActuation.WIPER_SERVICE_ON)
+
+        assertEquals(AutoserviceActuationResult(true, true, 1), result)
+        assertEquals(listOf(write, read), fake.execCalls)
+    }
+
+    @Test
+    fun `wiper service off writes zero and verifies read back zero`() = runTest {
+        val write = "service call autoservice 6 i32 1023 i32 1330642972 i32 0"
+        val read = "service call autoservice 5 i32 1023 i32 1196425244"
+        val fake = FakeProtocol(execResponses = mapOf(
+            write to "Result: Parcel(00000001)",
+            read to "Result: Parcel(00000000 00000000   '........')",
+        ))
+        val client = newClient(fake)
+        client.connect()
+
+        val result = client.executeAutoserviceActuation(AutoserviceActuation.WIPER_SERVICE_OFF)
+
+        assertEquals(AutoserviceActuationResult(true, true, 0), result)
+        assertEquals(listOf(write, read), fake.execCalls)
     }
 
     @Test

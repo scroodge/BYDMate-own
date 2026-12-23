@@ -3,6 +3,7 @@ package com.bydmate.app.ui.settings
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import android.os.Environment
 import androidx.core.content.ContextCompat
@@ -12,6 +13,9 @@ import com.bydmate.app.diagnostics.DiagnosticsBundle
 import com.bydmate.app.diagnostics.DiagnosticsReporter
 import com.bydmate.app.data.autoservice.AdbOnDeviceClient
 import com.bydmate.app.data.autoservice.AutoserviceActuation
+import com.bydmate.app.data.autoservice.AutoserviceRead
+import com.bydmate.app.data.autoservice.FidRegistry
+import com.bydmate.app.util.LogRecorder
 import com.bydmate.app.data.cloud.CloudTelemetryAckParser
 import com.bydmate.app.data.cloud.CloudTelemetrySender
 import com.bydmate.app.data.cloud.VoltflowLinkClient
@@ -51,6 +55,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
+
+private const val DIAG_TAG = "AutoserviceDiag"
 
 /**
  * Represents the runtime status of the autoservice data channel.
@@ -479,34 +485,100 @@ class SettingsViewModel @Inject constructor(
     /**
      * Executes one compile-time fixed autoservice action for the temporary car-side test page.
      * There is no free-form fid, value, or shell-command route here. Every result is kept in the
-     * visible report and emitted under the `AdbOnDeviceClient` log tag as `AUTOSERVICE_DIAG`.
+     * visible report and emitted under the `AutoserviceDiag`/`AdbOnDevice` tags as
+     * `AUTOSERVICE_DIAG`. The log capture starts automatically on the first test action so the
+     * resulting file can be saved from the same card.
      */
     fun runAutoserviceDiagnostic(action: AutoserviceActuation) {
         if (_uiState.value.autoserviceDiagnosticRunning) return
         _uiState.update { it.copy(autoserviceDiagnosticRunning = true) }
         viewModelScope.launch {
-            val connected = runCatching {
-                adbOnDeviceClient.isConnected() || adbOnDeviceClient.connect().isSuccess
-            }.getOrDefault(false)
-            val result = if (connected) {
-                runCatching { adbOnDeviceClient.executeAutoserviceActuation(action) }.getOrNull()
-            } else {
-                null
-            }
-            val line = when {
-                !connected -> "${action.name}: ADB не подключён"
-                result == null -> "${action.name}: нет ответа autoservice"
-                !result.accepted -> "${action.name}: Binder отклонил запись — ${result.refusedReply ?: "нет ответа"}"
-                result.verified == true -> "${action.name}: OK, read-back=${result.observedValue}"
-                result.verified == false -> "${action.name}: запись принята, read-back=${result.observedValue} — НЕ СОВПАЛ"
-                else -> "${action.name}: запись принята; read-back отсутствует"
-            }
-            Log.i("AutoserviceDiag", line)
+            ensureDiagnosticLogRecording()
+            Log.i(DIAG_TAG, diagnosticEnvironmentLine())
+            val connected = ensureDiagnosticAdb()
+            Log.i(DIAG_TAG, diagnosticMotionLine(connected))
+            val line = executeDiagnosticAction(action, connected)
+            Log.i(DIAG_TAG, line)
             _uiState.update { state ->
                 state.copy(
                     adbStatus = if (connected) AdbStatus.CONNECTED else state.adbStatus,
                     autoserviceDiagnosticRunning = false,
-                    autoserviceDiagnosticLog = (listOf(line) + state.autoserviceDiagnosticLog).take(24),
+                    autoserviceDiagnosticLog = (listOf(line) + state.autoserviceDiagnosticLog).take(64),
+                )
+            }
+        }
+    }
+
+    /**
+     * One-button test scenario: front wipers into service/overhaul position plus front
+     * windshield defrost. The two fixed actions remain independent; this only chains them so the
+     * test mirrors the requested widget button. Off order is defrost first, then wipers.
+     */
+    fun runWiperDefrostScenario(enabled: Boolean) {
+        if (_uiState.value.autoserviceDiagnosticRunning) return
+        _uiState.update { it.copy(autoserviceDiagnosticRunning = true) }
+        viewModelScope.launch {
+            ensureDiagnosticLogRecording()
+            Log.i(DIAG_TAG, diagnosticEnvironmentLine())
+            val connected = ensureDiagnosticAdb()
+            val actions = if (enabled) {
+                listOf(AutoserviceActuation.WIPER_SERVICE_ON, AutoserviceActuation.AC_FRONT_DEFROST_ON)
+            } else {
+                listOf(AutoserviceActuation.AC_FRONT_DEFROST_OFF, AutoserviceActuation.WIPER_SERVICE_OFF)
+            }
+            val parts = actions.map { action ->
+                Log.i(DIAG_TAG, diagnosticMotionLine(connected))
+                executeDiagnosticAction(action, connected).also { Log.i(DIAG_TAG, it) }
+            }
+            Log.i(DIAG_TAG, diagnosticMotionLine(connected))
+            val line = "СЦЕНАРИЙ ${if (enabled) "ВКЛ" else "ВЫКЛ"}: " + parts.joinToString(" | ")
+            Log.i(DIAG_TAG, line)
+            _uiState.update { state ->
+                state.copy(
+                    adbStatus = if (connected) AdbStatus.CONNECTED else state.adbStatus,
+                    autoserviceDiagnosticRunning = false,
+                    autoserviceDiagnosticLog = (listOf(line) + state.autoserviceDiagnosticLog).take(64),
+                )
+            }
+        }
+    }
+
+    /**
+     * Read-only check for the DLINK5 test build: current front-defrost and wiper-service states,
+     * the wiper-overhaul feature flag, and live gear/speed so a motion test is recorded in the log.
+     */
+    fun runAutoserviceStateCheck() {
+        if (_uiState.value.autoserviceDiagnosticRunning) return
+        _uiState.update { it.copy(autoserviceDiagnosticRunning = true) }
+        viewModelScope.launch {
+            ensureDiagnosticLogRecording()
+            Log.i(DIAG_TAG, diagnosticEnvironmentLine())
+            val connected = ensureDiagnosticAdb()
+            val line = if (!connected) {
+                "ПРОВЕРКА СОСТОЯНИЯ: ADB не подключён"
+            } else {
+                val reads = listOf(
+                    AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_AC, FidRegistry.FID_AC_FRONT_DEFROST_STATE),
+                    AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_SETTING, FidRegistry.FID_WIPER_SERVICE_STATE),
+                    AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_SETTING, FidRegistry.FID_HAS_WIPER_SERVICE),
+                    AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_GEARBOX, FidRegistry.FID_GEAR),
+                    AutoserviceRead(FidRegistry.TX_GET_FLOAT, FidRegistry.DEV_SPEED, FidRegistry.FID_SPEED),
+                )
+                val values = runCatching { adbOnDeviceClient.execAutoserviceReads(reads) }.getOrNull()
+                if (values == null) {
+                    "ПРОВЕРКА СОСТОЯНИЯ: нет ответа autoservice"
+                } else {
+                    fun raw(index: Int): String = values.getOrNull(index)?.toString() ?: "null"
+                    "ПРОВЕРКА СОСТОЯНИЯ: обдув_лобового=${raw(0)} сервис_дворников=${raw(1)} " +
+                        "wiper_feature=${raw(2)} передача=${raw(3)} скорость_кмч=${formatSpeed(values.getOrNull(4))}"
+                }
+            }
+            Log.i(DIAG_TAG, line)
+            _uiState.update { state ->
+                state.copy(
+                    adbStatus = if (connected) AdbStatus.CONNECTED else state.adbStatus,
+                    autoserviceDiagnosticRunning = false,
+                    autoserviceDiagnosticLog = (listOf(line) + state.autoserviceDiagnosticLog).take(64),
                 )
             }
         }
@@ -514,6 +586,75 @@ class SettingsViewModel @Inject constructor(
 
     fun clearAutoserviceDiagnosticLog() {
         _uiState.update { it.copy(autoserviceDiagnosticLog = emptyList()) }
+    }
+
+    private suspend fun ensureDiagnosticAdb(): Boolean = runCatching {
+        adbOnDeviceClient.isConnected() || adbOnDeviceClient.connect().isSuccess
+    }.getOrDefault(false)
+
+    private suspend fun ensureDiagnosticLogRecording() {
+        if (LogRecorder.isRecording.value) return
+        val started = runCatching {
+            withContext(Dispatchers.IO) { LogRecorder.start(appContext) }
+        }.getOrDefault(false)
+        if (started) {
+            // Give `logcat -f` a moment to open the file before the first action logs its lines.
+            delay(200)
+            Log.i(DIAG_TAG, "LOG recording started")
+        } else {
+            Log.w(DIAG_TAG, "LOG recording failed to start")
+        }
+    }
+
+    private suspend fun diagnosticEnvironmentLine(): String = withContext(Dispatchers.IO) {
+        fun prop(name: String): String = runCatching {
+            val proc = ProcessBuilder("getprop", name).redirectErrorStream(true).start()
+            val text = proc.inputStream.bufferedReader().use { it.readText() }
+            proc.waitFor()
+            text.trim()
+        }.getOrDefault("").ifBlank { "?" }
+
+        "ENV app=${getVersion()} product=${Build.PRODUCT} device=${Build.DEVICE} " +
+            "model=${Build.MODEL} android=${Build.VERSION.RELEASE} sdk=${Build.VERSION.SDK_INT} " +
+            "carType=${prop("persist.sys.car.type")} protocol=${prop("sys.car.protocol")}"
+    }
+
+    /**
+     * Records gear and speed at the moment of a test action so the saved log shows whether a
+     * command was sent while parked or in motion. Read-only; never blocks the action itself.
+     */
+    private suspend fun diagnosticMotionLine(connected: Boolean): String {
+        if (!connected) return "MOTION unavailable=no-adb"
+        val reads = listOf(
+            AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_GEARBOX, FidRegistry.FID_GEAR),
+            AutoserviceRead(FidRegistry.TX_GET_FLOAT, FidRegistry.DEV_SPEED, FidRegistry.FID_SPEED),
+        )
+        val values = runCatching { adbOnDeviceClient.execAutoserviceReads(reads) }.getOrNull()
+            ?: return "MOTION unavailable=no-response"
+        return "MOTION gear=${values.getOrNull(0) ?: "null"} " +
+            "speed_kmh=${formatSpeed(values.getOrNull(1))}"
+    }
+
+    private fun formatSpeed(bits: Int?): String =
+        bits?.let { String.format(Locale.US, "%.1f", Float.fromBits(it)) } ?: "null"
+
+    private suspend fun executeDiagnosticAction(
+        action: AutoserviceActuation,
+        connected: Boolean,
+    ): String {
+        val result = if (connected) {
+            runCatching { adbOnDeviceClient.executeAutoserviceActuation(action) }.getOrNull()
+        } else {
+            null
+        }
+        return when {
+            !connected -> "${action.name}: ADB не подключён"
+            result == null -> "${action.name}: нет ответа autoservice"
+            !result.accepted -> "${action.name}: Binder отклонил запись — ${result.refusedReply ?: "нет ответа"}"
+            result.verified == true -> "${action.name}: OK, read-back=${result.observedValue}"
+            result.verified == false -> "${action.name}: запись принята, read-back=${result.observedValue} — НЕ СОВПАЛ"
+            else -> "${action.name}: запись принята; read-back отсутствует"
+        }
     }
 
     /**

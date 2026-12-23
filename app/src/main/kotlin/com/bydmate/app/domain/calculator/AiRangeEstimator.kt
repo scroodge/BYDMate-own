@@ -2,6 +2,7 @@ package com.bydmate.app.domain.calculator
 
 import com.bydmate.app.data.local.entity.TripEntity
 import com.bydmate.app.data.remote.VehicleTelemetrySnapshot
+import com.bydmate.app.domain.SocSource
 import org.json.JSONObject
 
 /**
@@ -27,17 +28,24 @@ object AiRangeEstimator {
 
     const val DEFAULT_CONSUMPTION_KWH_100KM = 18.5
     const val MIN_FORECAST_CONSUMPTION_KWH_100KM = 8.0
-    const val MAX_FORECAST_CONSUMPTION_KWH_100KM = 42.0
+    const val MAX_FORECAST_CONSUMPTION_KWH_100KM = 60.0
     private const val MIN_PLAUSIBLE_BATTERY_KWH = 10.0
     private const val MAX_PLAUSIBLE_BATTERY_KWH = 200.0
     private const val MIN_TRIP_DISTANCE_KM = 1.0
-    /** hero-drive-metrics.ts MATH_RANGE_WINDOW_KM — the trip window every web surface uses. */
+    /** soc-discharge-window.ts SOC_DISCHARGE_WINDOW_KM — the trip window every web surface uses. */
     const val TRIP_WINDOW_KM = 50.0
+    /** soc-discharge-window.ts MIN_SOC_DISCHARGE_DELTA_PERCENT. */
+    const val MIN_SOC_DISCHARGE_DELTA_PERCENT = 1.0
+    /** soc-discharge-window.ts MAX_PLAUSIBLE_PARKED_SOC_GAP_PERCENT. */
+    const val MAX_PLAUSIBLE_PARKED_SOC_GAP_PERCENT = 10.0
     /** trip-distance-plausibility.ts MAX_PLAUSIBLE_TRIP_KM. */
     const val MAX_PLAUSIBLE_TRIP_KM = 1500.0
 
     data class Inputs(
-        /** Same SOC the telemetry payload sends: di+ `socPrecise`, else the rounded SOC. */
+        /**
+         * Same SOC the telemetry payload sends: di+ `socPrecise` when SOC came from Di+, else
+         * `snapshot.soc` (so `SocSource.AUTOSERVICE` is never overridden by Di+'s raw BMS SOC).
+         */
         val soc: Double?,
         val sohPercent: Double? = null,
         val speedKmh: Double? = null,
@@ -52,8 +60,14 @@ object AiRangeEstimator {
         companion object {
             fun from(snapshot: VehicleTelemetrySnapshot): Inputs {
                 val di = snapshot.diPlusData
+                // Mirror CloudTelemetryPayload.buildStandard: `socPrecise` is a Di+ raw-BMS value
+                // and must not override the car's own (display-scale) SOC when the user selected
+                // or fell back to autoservice — otherwise widget AI range uses Di+'s higher raw
+                // SOC against a reserve configured on the cluster scale.
+                val diPlusPrecise = di?.socPrecise
+                    ?.takeIf { snapshot.socSource != SocSource.AUTOSERVICE }
                 return Inputs(
-                    soc = di?.socPrecise ?: snapshot.soc?.toDouble(),
+                    soc = diPlusPrecise ?: snapshot.soc?.toDouble(),
                     sohPercent = snapshot.sohPercent,
                     speedKmh = snapshot.speedKmh,
                     powerKw = snapshot.powerKw,
@@ -79,13 +93,17 @@ object AiRangeEstimator {
         val netConsumptionKwh100km: Double? = null,
         /** Stands in for the cloud's `sample_count >= 3`. */
         val wellSampled: Boolean = true,
+        val socStart: Double? = null,
+        val socEnd: Double? = null,
+        val endedAt: String? = null,
     ) {
         companion object {
             /**
              * A client-trip block as sent to `bydmate_apply_client_trip`. Mirrors the cloud row:
              * `avg_consumption_kwh_100km`, `distance_km` (null when implausible, as
              * `sanitizeTripDistances` does), net = trip-metrics.ts `tripNetConsumptionKwh100`
-             * (traction, else `distance × avg / 100`, minus regen), `sample_count >= 3`.
+             * (traction, else `distance × avg / 100`, minus regen), `sample_count >= 3`,
+             * plus `soc_start`, `soc_end`, and `ended_at` for real SOC discharge accounting.
              */
             fun fromCloudTripJson(json: JSONObject): TripInput {
                 val rawDistance = json.optFiniteDouble("distance_km")
@@ -99,11 +117,19 @@ object AiRangeEstimator {
                 } else {
                     null
                 }
+                val endedAt = if (json.has("ended_at") && !json.isNull("ended_at")) {
+                    json.optString("ended_at", "").takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
                 return TripInput(
                     avgConsumptionKwh100km = avg,
                     distanceKm = distance,
                     netConsumptionKwh100km = net,
                     wellSampled = json.optInt("sample_count", 0) >= 3,
+                    socStart = json.optFiniteDouble("soc_start"),
+                    socEnd = json.optFiniteDouble("soc_end"),
+                    endedAt = endedAt,
                 )
             }
 
@@ -119,8 +145,23 @@ object AiRangeEstimator {
                     distanceKm = distance,
                     netConsumptionKwh100km = net,
                     wellSampled = trip.source == "live",
+                    socStart = trip.socStart?.toDouble(),
+                    socEnd = trip.socEnd?.toDouble(),
+                    endedAt = trip.endTs?.toString(),
                 )
             }
+        }
+    }
+
+    data class SocDischargeWindow(
+        val distanceKm: Double,
+        val drivingSocDelta: Double,
+        val parkedSocDelta: Double,
+        val totalSocDelta: Double,
+        val tripCount: Int,
+    ) {
+        companion object {
+            val EMPTY = SocDischargeWindow(0.0, 0.0, 0.0, 0.0, 0)
         }
     }
 
@@ -145,9 +186,97 @@ object AiRangeEstimator {
         if (usableBatteryKwh == null || usableBatteryKwh <= 0) return Estimate.NONE
         val reserve = valid(reserveSocPercent)?.coerceIn(0.0, 100.0) ?: 0.0
         val usableEnergyKwh = usableBatteryKwh * (maxOf(0.0, soc.coerceIn(0.0, 100.0) - reserve) / 100.0)
-        val consumption = estimateConsumption(inputs, recentTrips)
+        val consumption = estimateConsumption(inputs, recentTrips, usableBatteryKwh)
         if (consumption <= 0) return Estimate.NONE
         return Estimate(rangeKm = usableEnergyKwh / consumption * 100.0, consumptionKwh100km = consumption)
+    }
+
+    /**
+     * soc-discharge-window.ts `measureSocDischargeWindow`: measures real battery SOC spent across
+     * the newest trips covering ~[windowKm] km, including inter-trip preheating/parked drain and
+     * post-trip live SOC drop while ignoring charges, >10% offline gaps, and SOC-less drive gaps.
+     */
+    fun measureSocDischargeWindow(
+        tripsNewestFirst: List<TripInput>,
+        liveSoc: Double? = null,
+        windowKm: Double = TRIP_WINDOW_KM,
+    ): SocDischargeWindow {
+        data class Included(
+            val index: Int,
+            val distance: Double,
+            val socStart: Double,
+            val socEnd: Double,
+            val drivingDelta: Double,
+        )
+
+        val included = mutableListOf<Included>()
+        var distanceKm = 0.0
+        var drivingSocDelta = 0.0
+
+        for (i in tripsNewestFirst.indices) {
+            if (distanceKm >= windowKm) break
+            val trip = tripsNewestFirst[i]
+            val distance = valid(trip.distanceKm)
+            val socStart = valid(trip.socStart)
+            val isOpenCurrent = i == 0 && trip.endedAt == null
+            val socEnd = if (isOpenCurrent) valid(liveSoc) ?: valid(trip.socEnd) else valid(trip.socEnd)
+            val drivingDelta = if (socStart != null && socEnd != null) socStart - socEnd else null
+
+            if (
+                distance == null || distance <= 0.0 ||
+                socStart == null || socEnd == null ||
+                drivingDelta == null || drivingDelta <= 0.0
+            ) {
+                continue
+            }
+
+            included += Included(i, distance, socStart, socEnd, drivingDelta)
+            distanceKm += distance
+            drivingSocDelta += drivingDelta
+        }
+
+        if (included.isEmpty()) return SocDischargeWindow.EMPTY
+
+        var parkedSocDelta = 0.0
+
+        val first = included.first()
+        val hasDrivingBeforeFirst = tripsNewestFirst.subList(0, first.index).any { (valid(it.distanceKm) ?: 0.0) > 0.0 }
+        val validLiveSoc = valid(liveSoc)
+        if (!hasDrivingBeforeFirst && tripsNewestFirst[first.index].endedAt != null && validLiveSoc != null) {
+            val postGap = first.socEnd - validLiveSoc
+            if (postGap > 0.0 && postGap <= MAX_PLAUSIBLE_PARKED_SOC_GAP_PERCENT) {
+                parkedSocDelta += postGap
+            }
+        }
+
+        for (m in 0 until included.size - 1) {
+            val newer = included[m]
+            val older = included[m + 1]
+
+            var hasSoclessDrivingBetween = false
+            for (k in (newer.index + 1) until older.index) {
+                val between = tripsNewestFirst[k]
+                val betweenDist = valid(between.distanceKm)
+                if (betweenDist != null && betweenDist > 0.0 && valid(between.socEnd) == null) {
+                    hasSoclessDrivingBetween = true
+                    break
+                }
+            }
+            if (hasSoclessDrivingBetween) continue
+
+            val gap = older.socEnd - newer.socStart
+            if (gap > 0.0 && gap <= MAX_PLAUSIBLE_PARKED_SOC_GAP_PERCENT) {
+                parkedSocDelta += gap
+            }
+        }
+
+        return SocDischargeWindow(
+            distanceKm = distanceKm,
+            drivingSocDelta = drivingSocDelta,
+            parkedSocDelta = parkedSocDelta,
+            totalSocDelta = drivingSocDelta + parkedSocDelta,
+            tripCount = included.size,
+        )
     }
 
     /**
@@ -176,7 +305,11 @@ object AiRangeEstimator {
         return capacity * (if (soh != null) soh.coerceIn(70.0, 105.0) / 100.0 else 1.0)
     }
 
-    fun estimateConsumption(inputs: Inputs, recentTrips: List<TripInput>): Double {
+    fun estimateConsumption(
+        inputs: Inputs,
+        recentTrips: List<TripInput>,
+        usableBatteryKwh: Double? = null,
+    ): Double {
         val estimates = mutableListOf<Pair<Double, Double>>() // value to weight
         var reliableCount = 0
 
@@ -200,6 +333,21 @@ object AiRangeEstimator {
             reliableCount++
         }
 
+        val validUsableBattery = valid(usableBatteryKwh)
+        val socWindow = measureSocDischargeWindow(recentTrips, valid(inputs.soc))
+        if (
+            validUsableBattery != null &&
+            validUsableBattery > 0.0 &&
+            socWindow.distanceKm > 0.0 &&
+            socWindow.drivingSocDelta >= MIN_SOC_DISCHARGE_DELTA_PERCENT
+        ) {
+            val socDrivingConsumption = (validUsableBattery * socWindow.drivingSocDelta) / socWindow.distanceKm
+            if (inForecastBand(socDrivingConsumption)) {
+                estimates += socDrivingConsumption to (socWindow.distanceKm / 20.0).coerceIn(0.4, 2.0)
+                reliableCount++
+            }
+        }
+
         val speed = valid(inputs.speedKmh)
         val power = valid(inputs.powerKw)
         if (speed != null && speed >= 12 && power != null && power > 0) {
@@ -216,7 +364,18 @@ object AiRangeEstimator {
         estimates += userMedianConsumption(recentTrips) to fallbackWeight
 
         val weighted = estimates.sumOf { it.first * it.second } / estimates.sumOf { it.second }
-        return (weighted * environmentFactor(inputs))
+        val parkedOverhead = if (
+            validUsableBattery != null &&
+            validUsableBattery > 0.0 &&
+            socWindow.distanceKm > 0.0 &&
+            socWindow.parkedSocDelta > 0.0
+        ) {
+            (validUsableBattery * socWindow.parkedSocDelta) / socWindow.distanceKm
+        } else {
+            0.0
+        }
+
+        return (weighted * environmentFactor(inputs) + parkedOverhead)
             .coerceIn(MIN_FORECAST_CONSUMPTION_KWH_100KM, MAX_FORECAST_CONSUMPTION_KWH_100KM)
     }
 

@@ -69,6 +69,18 @@ enum class AutoserviceActuation(
     AC_REAR_DEFROST_OFF(dev = 1000, setFid = 501219357, value = 0),
     /** Firmware candidate: no read-back fid and not yet visually verified on car `way`. */
     AC_REAR_DEFROST_ON(dev = 1000, setFid = 501219357, value = 1),
+    /** Verified on car `way` 2026-11-14; not yet verified on DLINK5. */
+    AC_FRONT_DEFROST_OFF(
+        dev = 1000, setFid = 501219362, value = 0,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_FRONT_DEFROST_STATE),
+        expectedReadBack = 0,
+    ),
+    /** Verified on car `way` 2026-11-14; not yet verified on DLINK5. */
+    AC_FRONT_DEFROST_ON(
+        dev = 1000, setFid = 501219362, value = 1,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_FRONT_DEFROST_STATE),
+        expectedReadBack = 1,
+    ),
     DRIVER_SEAT_HEAT_OFF(
         dev = 1023, setFid = 1125122068, value = 1,
         readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1023, 1335885835), expectedReadBack = 1,
@@ -155,11 +167,32 @@ enum class AutoserviceActuation(
         readBack = AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_LIGHT, FidRegistry.FID_DRL_STATE),
         expectedReadBack = 2,
     ),
+    /** Verified on car `way` 2026-11-14: 1 turns interior lights off, 2 on; no read-back. */
+    INTERIOR_LIGHT_OFF(dev = 1023, setFid = 1330643002, value = 1),
+    /** Verified on car `way` 2026-11-14: 2 turns interior lights (dome/plafonds) on, 1 off; no read-back. */
+    INTERIOR_LIGHT_ON(dev = 1023, setFid = 1330643002, value = 2),
+    /*
+     * Front wiper overhaul/service position, firmware candidate from
+     * `BYDAutoSettingDevice.setWindscreenWiperOverhaulState(area, state)`:
+     * SET_FRONT_WINDSCREEN_WIPER_OVERHAUL_STATE_SET = 0x4f50001c (1330642972),
+     * SET_FRONT_WINDSCREEN_WIPER_OVERHAUL_STATE = 0x4750001c (1196425244).
+     * Not yet tested on any car; 1/0 as on/off is assumed until read-back + visual check.
+     */
+    WIPER_SERVICE_OFF(
+        dev = 1023, setFid = 1330642972, value = 0,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1023, FidRegistry.FID_WIPER_SERVICE_STATE),
+        expectedReadBack = 0,
+    ),
+    WIPER_SERVICE_ON(
+        dev = 1023, setFid = 1330642972, value = 1,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1023, FidRegistry.FID_WIPER_SERVICE_STATE),
+        expectedReadBack = 1,
+    ),
 }
 
 data class AutoserviceActuationResult(
     val accepted: Boolean,
-    /** `null` means the action has no reliable read fid (currently rear defrost). */
+    /** `null` means the action has no reliable read fid (currently rear defrost and interior light). */
     val verified: Boolean?,
     val observedValue: Int? = null,
     /** Raw Binder reply of a refused write, e.g. `Parcel(ffffd8e5 …)` = -10011 (read-only fid). */
@@ -342,7 +375,7 @@ class AdbOnDeviceClientImpl @Inject constructor(
         val out = try {
             kotlinx.coroutines.runInterruptible { p.exec(cmd) }
         } catch (e: Exception) {
-            Log.w(TAG, "execAutoserviceReads failed: ${e.message}")
+            Log.w(TAG, "execAutoserviceReads failed: ${e.message}", e)
             null
         } ?: return@withContext null
         parseBatchOutput(out, reads.size)
@@ -351,13 +384,19 @@ class AdbOnDeviceClientImpl @Inject constructor(
     override suspend fun executeAutoserviceActuation(
         action: AutoserviceActuation,
     ): AutoserviceActuationResult? = withContext(Dispatchers.IO) {
-        val p = protocol ?: return@withContext null
+        val p = protocol ?: run {
+            Log.w(TAG, "AUTOSERVICE_DIAG action=$action result=no-adb")
+            return@withContext null
+        }
         try {
             // All three fields are compile-time enum values. Never accept a caller-built shell
             // string or fid/value pair here: this is a deliberately tiny write capability.
             val write = p.exec(
                 "service call autoservice 6 i32 ${action.dev} i32 ${action.setFid} i32 ${action.value}",
-            ) ?: return@withContext null
+            ) ?: run {
+                Log.w(TAG, "AUTOSERVICE_DIAG action=$action accepted=null write=no-response")
+                return@withContext null
+            }
             val accepted = SET_INT_ACCEPTED_REGEX.containsMatchIn(write)
             if (!accepted) {
                 Log.i(TAG, "AUTOSERVICE_DIAG action=$action accepted=false write=${write.trim()}")
@@ -372,10 +411,17 @@ class AdbOnDeviceClientImpl @Inject constructor(
                 Log.i(TAG, "AUTOSERVICE_DIAG action=$action accepted=true verified=unavailable write=${write.trim()}")
                 return@withContext AutoserviceActuationResult(accepted = true, verified = null)
             }
-            val raw = p.exec(read.command()) ?: return@withContext AutoserviceActuationResult(
-                accepted = true,
-                verified = false,
-            )
+            val raw = p.exec(read.command()) ?: run {
+                Log.w(
+                    TAG,
+                    "AUTOSERVICE_DIAG action=$action accepted=true verified=false read=no-response " +
+                        "write=${write.trim()}",
+                )
+                return@withContext AutoserviceActuationResult(
+                    accepted = true,
+                    verified = false,
+                )
+            }
             val observed = PARCEL_INT_REGEX.find(raw)?.groupValues?.get(1)?.toLong(16)?.toInt()
             val result = AutoserviceActuationResult(
                 accepted = true,
@@ -389,7 +435,7 @@ class AdbOnDeviceClientImpl @Inject constructor(
             )
             result
         } catch (e: Exception) {
-            Log.w(TAG, "executeAutoserviceActuation($action) failed: ${e.message}")
+            Log.w(TAG, "AUTOSERVICE_DIAG action=$action failed=${e.javaClass.simpleName}:${e.message}", e)
             null
         }
     }

@@ -1,6 +1,10 @@
 package com.bydmate.app.domain.calculator
 
+import com.bydmate.app.data.autoservice.BatteryReading
 import com.bydmate.app.data.local.entity.TripEntity
+import com.bydmate.app.data.remote.DiParsData
+import com.bydmate.app.data.remote.VehicleTelemetrySnapshot
+import com.bydmate.app.domain.CloudSocPreference
 import com.bydmate.app.domain.calculator.AiRangeEstimator.Estimate
 import com.bydmate.app.domain.calculator.AiRangeEstimator.Inputs
 import com.bydmate.app.domain.calculator.AiRangeEstimator.TripInput
@@ -168,4 +172,132 @@ class AiRangeEstimatorTest {
         )
         assertNull(odometerScale.distanceKm)
     }
+
+    // --- Mirrors of soc-discharge-window.ts / range-estimate.test.mjs parked & preheat SOC overhead ---
+
+    @Test fun `cloud trip block preserves soc_start, soc_end, and ended_at`() {
+        val trip = TripInput.fromCloudTripJson(
+            org.json.JSONObject(
+                """{"sample_count":100,"distance_km":10.8,"avg_consumption_kwh_100km":26.0,""" +
+                    """"soc_start":93.1,"soc_end":90.0,"ended_at":"2026-12-16T04:37:19Z"}""",
+            ),
+        )
+        assertEquals(93.1, trip.socStart!!, 1e-9)
+        assertEquals(90.0, trip.socEnd!!, 1e-9)
+        assertEquals("2026-12-16T04:37:19Z", trip.endedAt)
+    }
+
+    @Test fun `web - winter preheating and parked SOC drain between trips lowers AI range`() {
+        val withParked = listOf(
+            TripInput(avgConsumptionKwh100km = 20.0, distanceKm = 25.0, socStart = 71.0, socEnd = 60.0, endedAt = "2026-12-16T08:00:00Z"),
+            TripInput(avgConsumptionKwh100km = 20.0, distanceKm = 25.0, socStart = 90.0, socEnd = 79.0, endedAt = "2026-12-15T18:00:00Z"),
+        )
+        val estimate = AiRangeEstimator.estimate(
+            Inputs(soc = 60.0, speedKmh = 0.0, outsideTempC = 20.0),
+            withParked,
+            batteryCapacityKwh = 45.0,
+        )
+        assertEstimate(99.70238095238096, 27.08059701492537, estimate)
+    }
+
+    @Test fun `web - winter short trips with heavy preheating exceed the old 42 kWh per 100 km cap`() {
+        val winterTrips = listOf(
+            TripInput(avgConsumptionKwh100km = 32.0, distanceKm = 25.0, socStart = 62.0, socEnd = 42.0, endedAt = "2026-12-16T08:00:00Z"),
+            TripInput(avgConsumptionKwh100km = 32.0, distanceKm = 25.0, socStart = 90.0, socEnd = 70.0, endedAt = "2026-12-15T18:00:00Z"),
+        )
+        val estimate = AiRangeEstimator.estimate(
+            Inputs(soc = 42.0, speedKmh = 0.0, outsideTempC = -5.0),
+            winterTrips,
+            batteryCapacityKwh = 45.1,
+        )
+        assertEstimate(39.58598463864892, 47.850268656716416, estimate)
+    }
+
+    @Test fun `web - measureSocDischargeWindow breaks at charges and ignores over 10 pct offline gaps`() {
+        val trips = listOf(
+            TripInput(avgConsumptionKwh100km = 26.0, distanceKm = 5.0, socStart = 93.1, socEnd = 90.0, endedAt = "2026-12-16T04:37:00Z"),
+            TripInput(avgConsumptionKwh100km = 26.0, distanceKm = 5.4, socStart = 98.2, socEnd = 94.9, endedAt = "2026-12-15T13:56:00Z"),
+            TripInput(avgConsumptionKwh100km = 31.0, distanceKm = 40.0, socStart = 60.0, socEnd = 28.7, endedAt = "2026-12-15T04:36:00Z"),
+        )
+        val window = AiRangeEstimator.measureSocDischargeWindow(trips, liveSoc = 88.5)
+        assertEquals(50.4, window.distanceKm, 1e-9)
+        assertEquals(3.1 + 3.3 + 31.3, window.drivingSocDelta, 1e-9)
+        // Post-trip 1.5% + inter-trip 1.8% (charge between t1 and t2 yields negative gap -> 0).
+        assertEquals(3.3, window.parkedSocDelta, 1e-9)
+        assertEquals(41.0, window.totalSocDelta, 1e-9)
+    }
+
+    // --- Inputs.from(snapshot) SOC source parity with CloudTelemetryPayload ---
+
+    @Test fun `autoservice SOC is not overridden by di+ socPrecise so reserve zeroes at cluster SOC`() {
+        val snapshot = snapshotWithSoc(
+            diPlusSoc = 16,
+            diPlusSocPrecise = 15.8,
+            carSocPercent = 12f,
+            preference = CloudSocPreference.AUTOSERVICE_FIRST,
+        )
+        val inputs = Inputs.from(snapshot)
+        assertEquals(12.0, inputs.soc!!, 1e-9)
+
+        val estimate = AiRangeEstimator.estimate(inputs, reserveTrips, batteryCapacityKwh = 45.1, reserveSocPercent = 15.0)
+        assertEquals(0.0, estimate.rangeKm!!, 0.0)
+    }
+
+    @Test fun `di+ SOC keeps socPrecise decimal precision when di+ is the active source`() {
+        val snapshot = snapshotWithSoc(
+            diPlusSoc = 16,
+            diPlusSocPrecise = 15.8,
+            carSocPercent = 12f,
+            preference = CloudSocPreference.DIPLUS_FIRST,
+        )
+        val inputs = Inputs.from(snapshot)
+        assertEquals(15.8, inputs.soc!!, 1e-9)
+    }
+
+    @Test fun `di+ fallback to autoservice does not let stale di+ socPrecise leak back in`() {
+        val snapshot = snapshotWithSoc(
+            diPlusSoc = null,
+            diPlusSocPrecise = 15.8,
+            carSocPercent = 12f,
+            preference = CloudSocPreference.DIPLUS_FIRST,
+        )
+        val inputs = Inputs.from(snapshot)
+        assertEquals(12.0, inputs.soc!!, 1e-9)
+    }
+
+    private fun snapshotWithSoc(
+        diPlusSoc: Int?,
+        diPlusSocPrecise: Double?,
+        carSocPercent: Float?,
+        preference: CloudSocPreference,
+    ): VehicleTelemetrySnapshot = VehicleTelemetrySnapshot.from(
+        data = DiParsData(
+            soc = diPlusSoc, speed = 0, mileage = null, power = null, chargeGunState = null,
+            maxBatTemp = null, avgBatTemp = null, minBatTemp = null, chargingStatus = null,
+            batteryCapacityKwh = null, totalElecConsumption = null, voltage12v = null,
+            maxCellVoltage = null, minCellVoltage = null, exteriorTemp = null,
+            gear = null, powerState = null, insideTemp = null, acStatus = null, acTemp = null,
+            fanLevel = null, acCirc = null, doorFL = null, doorFR = null, doorRL = null,
+            doorRR = null, windowFL = null, windowFR = null, windowRL = null, windowRR = null,
+            sunroof = null, trunk = null, hood = null, seatbeltFL = null, lockFL = null,
+            tirePressFL = null, tirePressFR = null, tirePressRL = null, tirePressRR = null,
+            driveMode = null, workMode = null, autoPark = null, rain = null, lightLow = null,
+            drl = null, sunshade = null, sentryState = null, remoteLockState = null,
+            socPrecise = diPlusSocPrecise,
+        ),
+        battery = carSocPercent?.let {
+            BatteryReading(
+                sohPercent = null, socPercent = it, lifetimeKwh = null,
+                lifetimeMileageKm = null, voltage12v = null, readAtMs = 1_700_000_000_000L,
+            )
+        },
+        charging = null,
+        enginePowerKw = null,
+        capturedAtMs = 1_700_000_000_000L,
+        rangeEstKm = null,
+        currentTripDistanceKm = null,
+        currentTripConsumptionKwh100km = null,
+        location = null,
+        socPreference = preference,
+    )
 }

@@ -111,7 +111,7 @@ user confirmed it on the car's screen or physically.
 | Auto air clean (setting) | 1000 | `1337982992` | 1 on · 2 off | `1301291046` | 2026-11-14 write 0 accepted but read stayed 1; write 2 → read 2; restored 1. Screen state not confirmed |
 | Close windows on lock (setting) | 1023 | `1311768646` | 0 off · 1 on | `1222639648` | 2026-11-14 read-back 0→1→0, toggle seen in settings |
 | Smart welcome light (setting) | 1023 | `1330643013` | 1 on · 2 off | `1011875848` | 2026-11-14 write 0 accepted, read stayed 1; 2 → read 2, toggle off seen; restored 1 |
-| Interior light | 1023 | `1330643002` | 1 off · 2 on | — | 2026-11-14 accepted; 2 → light on, 1 → off, seen; **no read-back** |
+| Interior light | 1023 | `1330643002` | 1 off · 2 on | — | 2026-11-14 accepted; 2 → light on, 1 → off, seen; **no read-back**. Used by the widget quick-controls «Плафоны» button; the widget keeps the optimistic state because there is nothing to read back. |
 | Media mute | 1002 | `1309024272` | 0 / 1 | `1108344846` | 2026-11-14 read-back 0→1→0, mute seen |
 | Media volume | 1002 | `1309020176` | 0–100 | `1108344840` | 2026-11-14 read-back 1→5→1 |
 | DRL | 1004 | `1125122118` | 1 on · 2 off | `985661476` | direct read returned **2** (off) on `way`, 2026-11-14; Di+ uses the same `getDayTimeLightState()` path |
@@ -211,6 +211,7 @@ listed here.
 | Seats | Driver-seat auto-return | 1023 | `1312817209` | 0 / 1 | First read `1228931088`; configuration only. |
 | Seats | Steering-position auto-return | 1023 | `1312817211` | 0 / 1 | First read `1228931106`; configuration only. |
 | Wipers | Automatic rain wiper | 1023 | `503316540` | 0–2 | First read `321912862`; no remote control, only a persistent preference. |
+| Wipers | Front wiper service/overhaul (DLINK5 test APK) | 1023 | `1330642972` (`0x4f50001c`) | 0 / 1 (assumed) | From `BYDAutoSettingDevice.setWindscreenWiperOverhaulState`; read-back `1196425244` (`0x4750001c`), feature flag `-951058404` (`0xc750001c`). **Not yet tested on a car.** Exposed only in «Проверка команд», both individual and combined with front defrost. |
 | Lights | Headlamp height | 1023 | `1125122084` | 0–11 | First read `794524`; local adjustment only — never permit while driving. |
 | Air quality | PM2.5 system power | 1023 | `1330642964` | 0 / 1 | First read `1331691528`; the prior probe reported this feature absent. |
 | Air quality | PM2.5 mode | 1023 | `1330642962` | 0–3 | The framework reads legacy `42448`; establish a valid read-back path first. |

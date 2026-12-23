@@ -668,7 +668,7 @@ class TrackingService : Service(), LocationListener {
                     ?.takeIf { nowMs - it.capturedAtMs <= AI_RANGE_SNAPSHOT_FRESH_MS }
                 val snapshot = published ?: VehicleTelemetrySnapshot.from(
                     data = data,
-                    battery = null,
+                    battery = carSocOnlyReading(nowMs),
                     charging = null,
                     enginePowerKw = null,
                     capturedAtMs = nowMs,
@@ -676,6 +676,7 @@ class TrackingService : Service(), LocationListener {
                     currentTripDistanceKm = _tripDistanceKm.value,
                     currentTripConsumptionKwh100km = ConsumptionAggregator.state.value.displayValue,
                     location = null,
+                    socPreference = effectiveSocPreference(),
                 )
                 val estimate = AiRangeEstimator.estimate(
                     AiRangeEstimator.Inputs.from(snapshot),

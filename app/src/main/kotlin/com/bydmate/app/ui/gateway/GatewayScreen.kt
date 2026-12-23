@@ -284,6 +284,8 @@ fun GatewayScreen(
             running = state.autoserviceDiagnosticRunning,
             report = state.autoserviceDiagnosticLog,
             onAction = viewModel::runAutoserviceDiagnostic,
+            onScenario = viewModel::runWiperDefrostScenario,
+            onCheck = viewModel::runAutoserviceStateCheck,
             onClear = viewModel::clearAutoserviceDiagnosticLog,
         )
     }
@@ -1406,16 +1408,35 @@ private fun DirectAutoserviceDiagnosticsCard(
     running: Boolean,
     report: List<String>,
     onAction: (AutoserviceActuation) -> Unit,
+    onScenario: (Boolean) -> Unit,
+    onCheck: () -> Unit,
     onClear: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val isRecording by LogRecorder.isRecording.collectAsStateWithLifecycle()
+    val hasLog = isRecording || LogRecorder.hasLog(context)
+
     GatewayCard {
         Text("Проверка прямых команд", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(
             "Временно: команды идут напрямую в autoservice через on-device ADB, минуя di+. " +
-                "Не используйте экран во время движения. После каждого нажатия проверьте результат на автомобиле.",
+                "Сначала проверьте на стоящей машине (P). В движении — только на закрытой площадке " +
+                "и с пассажиром, который нажимает кнопки. После каждого нажатия проверьте результат на автомобиле.",
             color = AccentOrange,
             fontSize = 12.sp,
             lineHeight = 17.sp,
+        )
+        DirectCallbackRow(
+            title = "Проверка без записи",
+            hint = "Прочитает текущее состояние обдува, сервиса дворников, передачи и скорости — удобно нажать до и после команды.",
+            actions = listOf("ПРОВЕРИТЬ СОСТОЯНИЕ" to onCheck),
+            running = running,
+        )
+        DirectCallbackRow(
+            title = "Сценарий одной кнопкой",
+            hint = "Кнопка как в запросе: дворники в сервисный режим + обдув лобового. Сначала проверьте обе команды по отдельности.",
+            actions = listOf("ОБА ВКЛ" to { onScenario(true) }, "ОБА ВЫКЛ" to { onScenario(false) }),
+            running = running,
         )
         DirectControlRow(
             title = "Климат",
@@ -1439,6 +1460,20 @@ private fun DirectAutoserviceDiagnosticsCard(
             title = "Заднее стекло",
             hint = "Кандидат из firmware: нет read-back, на машине ещё не проверен.",
             actions = listOf("ВЫКЛ" to AutoserviceActuation.AC_REAR_DEFROST_OFF, "ВКЛ" to AutoserviceActuation.AC_REAR_DEFROST_ON),
+            running = running,
+            onAction = onAction,
+        )
+        DirectControlRow(
+            title = "Лобовое стекло: обдув/подогрев",
+            hint = "autoservice 1000/501219362, read-back 1077936150. На way проверено, на DLINK5 — нет.",
+            actions = listOf("ВЫКЛ" to AutoserviceActuation.AC_FRONT_DEFROST_OFF, "ВКЛ" to AutoserviceActuation.AC_FRONT_DEFROST_ON),
+            running = running,
+            onAction = onAction,
+        )
+        DirectControlRow(
+            title = "Сервис дворников (передние)",
+            hint = "Кандидат из прошивки: 1023/1330642972, read-back 1196425244. На машине ещё не проверен; 0/1 предполагаются.",
+            actions = listOf("ВЫКЛ" to AutoserviceActuation.WIPER_SERVICE_OFF, "ВКЛ" to AutoserviceActuation.WIPER_SERVICE_ON),
             running = running,
             onAction = onAction,
         )
@@ -1517,6 +1552,61 @@ private fun DirectAutoserviceDiagnosticsCard(
             running = running,
             onAction = onAction,
         )
+        Gap(4.dp)
+        Text("Лог для отправки", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(
+            if (isRecording) {
+                "● Идёт запись лога (запускается автоматически при нажатии кнопок теста). " +
+                    "После проверки нажмите «Остановить», затем «Сохранить лог»."
+            } else {
+                "Запись лога остановлена. Следующее нажатие кнопки теста запустит новую запись; " +
+                    "сохранение выгрузит все сохранённые сессии в Download."
+            },
+            color = if (isRecording) AccentOrange else TextSecondary,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = {
+                    if (isRecording) {
+                        LogRecorder.stop()
+                    } else if (!LogRecorder.start(context)) {
+                        Toast.makeText(context, "Не удалось запустить запись лога", Toast.LENGTH_LONG).show()
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isRecording) AccentOrange else CardSurfaceElevated,
+                    contentColor = if (isRecording) NavyDark else TextPrimary,
+                ),
+            ) {
+                Text(if (isRecording) "ОСТАНОВИТЬ ЛОГ" else "НАЧАТЬ ЛОГ", fontSize = 11.sp)
+            }
+            Button(
+                onClick = {
+                    val name = "vfm-wiper-log-${System.currentTimeMillis()}.txt"
+                    val path = LogRecorder.exportToDownloads(context, name)
+                    Toast.makeText(
+                        context,
+                        if (path != null) "Лог сохранён: $path" else "Не удалось сохранить лог",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                },
+                enabled = hasLog,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CardSurfaceElevated,
+                    contentColor = TextPrimary,
+                    disabledContainerColor = CardSurfaceElevated,
+                    disabledContentColor = TextMuted,
+                ),
+            ) {
+                Text("СОХРАНИТЬ ЛОГ", fontSize = 11.sp)
+            }
+        }
         if (report.isNotEmpty()) {
             Gap(4.dp)
             Text("Результаты этого запуска", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -1534,6 +1624,30 @@ private fun DirectAutoserviceDiagnosticsCard(
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = CardSurfaceElevated, contentColor = TextSecondary),
             ) { Text("Очистить результаты", fontSize = 12.sp) }
+        }
+    }
+}
+
+@Composable
+private fun DirectCallbackRow(
+    title: String,
+    actions: List<Pair<String, () -> Unit>>,
+    running: Boolean,
+    hint: String? = null,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        hint?.let { Text(it, color = AccentOrange, fontSize = 10.sp, lineHeight = 14.sp) }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            actions.forEach { (label, onClick) ->
+                Button(
+                    onClick = onClick,
+                    enabled = !running,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = CardSurfaceElevated, contentColor = TextPrimary),
+                ) { Text(if (running) "…" else label, fontSize = 11.sp) }
+            }
         }
     }
 }
@@ -1894,7 +2008,7 @@ private fun gatewayStrings(language: String): GatewayStrings =
             widgetNeedsPermission = "Нет разрешения на показ поверх окон. Подключите ADB в «Расширенных функциях» и включите виджет ещё раз.",
             widgetScaleLabel = "Размер виджета",
             widgetQuickControlsToggle = "Быстрые настройки",
-            widgetQuickControlsHint = "По касанию виджета открывает подогрев водителя и пассажира (2), а также ДХО.",
+            widgetQuickControlsHint = "По касанию виджета открывает подогрев водителя и пассажира (2), плафоны освещения салона и ДХО.",
         )
         SettingsRepository.LANGUAGE_EN -> GatewayStrings(
             bridge = "VoltFlow telemetry bridge",
@@ -2014,7 +2128,7 @@ private fun gatewayStrings(language: String): GatewayStrings =
             widgetNeedsPermission = "No permission to draw over other apps. Connect ADB under Advanced features, then turn the widget on again.",
             widgetScaleLabel = "Widget size",
             widgetQuickControlsToggle = "Quick controls",
-            widgetQuickControlsHint = "Tapping the widget opens driver and passenger seat heat (level 2) and DRL controls.",
+            widgetQuickControlsHint = "Tapping the widget opens driver and passenger seat heat (level 2), interior lights and DRL controls.",
         )
         else -> GatewayStrings(
             bridge = "Мост тэлеметрыі VoltFlow",
@@ -2134,7 +2248,7 @@ private fun gatewayStrings(language: String): GatewayStrings =
             widgetNeedsPermission = "Няма дазволу паказваць паверх вокнаў. Падключыце ADB у «Пашыраных функцыях» і ўключыце віджэт яшчэ раз.",
             widgetScaleLabel = "Памер віджэта",
             widgetQuickControlsToggle = "Хуткія налады",
-            widgetQuickControlsHint = "Націск на віджэт адкрывае падагрэў кіроўцы і пасажыра (2), а таксама ДХО.",
+            widgetQuickControlsHint = "Націск на віджэт адкрывае падагрэў кіроўцы і пасажыра (2), плафоны асвятлення салона і ДХО.",
         )
     }
 
