@@ -140,14 +140,14 @@ class AdbOnDeviceClientTest {
         ))
         val widget = WidgetQuickCommandExecutor(newClient(fake))
 
-        val result = widget.set(WidgetQuickControl.DRIVER_SEAT_HEAT, enabled = false)
+        val result = widget.set(WidgetQuickControl.DRIVER_SEAT_HEAT, level = 0)
 
         assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев водителя: выключено"), result)
         assertEquals(listOf(driverWrite, driverRead), fake.execCalls)
     }
 
     @Test
-    fun `widget passenger seat heat toggles and verifies only the passenger`() = runTest {
+    fun `widget passenger seat heat level 2 writes value 3 and verifies read back`() = runTest {
         val passengerWrite = "service call autoservice 6 i32 1023 i32 1125122076 i32 3"
         val passengerRead = "service call autoservice 5 i32 1023 i32 1335885843"
         val fake = FakeProtocol(execResponses = mapOf(
@@ -156,10 +156,26 @@ class AdbOnDeviceClientTest {
         ))
         val widget = WidgetQuickCommandExecutor(newClient(fake))
 
-        val result = widget.set(WidgetQuickControl.PASSENGER_SEAT_HEAT, enabled = true)
+        val result = widget.set(WidgetQuickControl.PASSENGER_SEAT_HEAT, level = 2)
 
-        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев пассажира: включено"), result)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев пассажира: уровень 2"), result)
         assertEquals(listOf(passengerWrite, passengerRead), fake.execCalls)
+    }
+
+    @Test
+    fun `widget seat heat level 1 writes value 2 and verifies read back`() = runTest {
+        val write = "service call autoservice 6 i32 1023 i32 1125122068 i32 2"
+        val read = "service call autoservice 5 i32 1023 i32 1335885835"
+        val fake = FakeProtocol(execResponses = mapOf(
+            write to "Result: Parcel(00000001)",
+            read to "Result: Parcel(00000000 00000002   '........')",
+        ))
+        val widget = WidgetQuickCommandExecutor(newClient(fake))
+
+        val result = widget.set(WidgetQuickControl.DRIVER_SEAT_HEAT, level = 1)
+
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев водителя: уровень 1"), result)
+        assertEquals(listOf(write, read), fake.execCalls)
     }
 
     @Test
@@ -174,14 +190,14 @@ class AdbOnDeviceClientTest {
         ))
         val widget = WidgetQuickCommandExecutor(newClient(fake))
 
-        val result = widget.set(WidgetQuickControl.DRIVER_SEAT_HEAT, enabled = false)
+        val result = widget.set(WidgetQuickControl.DRIVER_SEAT_HEAT, level = 0)
 
         assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев водителя: выключено"), result)
         assertEquals(listOf(write, read, retryRead), fake.execCalls)
     }
 
     @Test
-    fun `widget driver seat vent toggles and verifies only the driver`() = runTest {
+    fun `widget driver seat vent level 2 writes value 3 and verifies the driver`() = runTest {
         val write = "service call autoservice 6 i32 1023 i32 1125122064 i32 3"
         val read = "service call autoservice 5 i32 1023 i32 1335885832"
         val fake = FakeProtocol(execResponses = mapOf(
@@ -190,14 +206,14 @@ class AdbOnDeviceClientTest {
         ))
         val widget = WidgetQuickCommandExecutor(newClient(fake))
 
-        val result = widget.set(WidgetQuickControl.DRIVER_SEAT_VENT, enabled = true)
+        val result = widget.set(WidgetQuickControl.DRIVER_SEAT_VENT, level = 2)
 
-        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Обдув водителя: включено"), result)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Обдув водителя: уровень 2"), result)
         assertEquals(listOf(write, read), fake.execCalls)
     }
 
     @Test
-    fun `widget passenger seat vent toggles and verifies only the passenger`() = runTest {
+    fun `widget passenger seat vent off writes value 1 and verifies the passenger`() = runTest {
         val write = "service call autoservice 6 i32 1023 i32 1125122072 i32 1"
         val read = "service call autoservice 5 i32 1023 i32 1335885840"
         val fake = FakeProtocol(execResponses = mapOf(
@@ -206,7 +222,7 @@ class AdbOnDeviceClientTest {
         ))
         val widget = WidgetQuickCommandExecutor(newClient(fake))
 
-        val result = widget.set(WidgetQuickControl.PASSENGER_SEAT_VENT, enabled = false)
+        val result = widget.set(WidgetQuickControl.PASSENGER_SEAT_VENT, level = 0)
 
         assertEquals(WidgetQuickCommandExecutor.Result.Sent("Обдув пассажира: выключено"), result)
         assertEquals(listOf(write, read), fake.execCalls)
@@ -233,11 +249,11 @@ class AdbOnDeviceClientTest {
 
         assertEquals(
             WidgetQuickCommandExecutor.Result.Sent("ДХО: включено"),
-            widget.set(WidgetQuickControl.DRL, enabled = true),
+            widget.set(WidgetQuickControl.DRL, level = 1),
         )
         assertEquals(
             WidgetQuickCommandExecutor.Result.Sent("ДХО: выключено"),
-            widget.set(WidgetQuickControl.DRL, enabled = false),
+            widget.set(WidgetQuickControl.DRL, level = 0),
         )
         assertEquals(listOf(writeOn, readOn, writeOff, readOn), fake.execCalls)
     }
@@ -252,8 +268,8 @@ class AdbOnDeviceClientTest {
         ))
         val widget = WidgetQuickCommandExecutor(newClient(fake))
 
-        val on = widget.set(WidgetQuickControl.REAR_DEFROST, enabled = true)
-        val off = widget.set(WidgetQuickControl.REAR_DEFROST, enabled = false)
+        val on = widget.set(WidgetQuickControl.REAR_DEFROST, level = 1)
+        val off = widget.set(WidgetQuickControl.REAR_DEFROST, level = 0)
 
         assertEquals(WidgetQuickCommandExecutor.Result.Sent("Заднее стекло: включено"), on)
         assertEquals(WidgetQuickCommandExecutor.Result.Sent("Заднее стекло: выключено"), off)
@@ -287,15 +303,15 @@ class AdbOnDeviceClientTest {
 
         assertEquals(
             mapOf(
-                WidgetQuickControl.DRIVER_SEAT_HEAT to false,
-                WidgetQuickControl.PASSENGER_SEAT_HEAT to false,
+                WidgetQuickControl.DRIVER_SEAT_HEAT to 0,
+                WidgetQuickControl.PASSENGER_SEAT_HEAT to 0,
                 WidgetQuickControl.DRIVER_SEAT_VENT to null,
                 WidgetQuickControl.PASSENGER_SEAT_VENT to null,
-                WidgetQuickControl.RECIRCULATION to true,
-                WidgetQuickControl.AUTO_CLIMATE to true,
-                WidgetQuickControl.WIPER_SERVICE to false,
-                WidgetQuickControl.DRL to true,
-                WidgetQuickControl.BRIGHTNESS to true,
+                WidgetQuickControl.RECIRCULATION to 1,
+                WidgetQuickControl.AUTO_CLIMATE to 1,
+                WidgetQuickControl.WIPER_SERVICE to 0,
+                WidgetQuickControl.DRL to 1,
+                WidgetQuickControl.BRIGHTNESS to 1,
             ),
             states,
         )
@@ -311,7 +327,7 @@ class AdbOnDeviceClientTest {
         ))
         val widget = WidgetQuickCommandExecutor(newClient(fake))
 
-        val result = widget.set(WidgetQuickControl.BRIGHTNESS, enabled = true)
+        val result = widget.set(WidgetQuickControl.BRIGHTNESS, level = 1)
 
         assertEquals(WidgetQuickCommandExecutor.Result.Sent("Яркость планшета: день"), result)
         assertEquals(

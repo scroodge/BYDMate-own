@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -102,7 +103,6 @@ import com.bydmate.app.ui.theme.TextMuted
 import com.bydmate.app.ui.theme.TextPrimary
 import com.bydmate.app.ui.theme.TextSecondary
 import com.bydmate.app.ui.widget.WidgetQuickControl
-import com.bydmate.app.ui.widget.activeColor
 import com.bydmate.app.ui.widget.iconRes
 import com.bydmate.app.ui.widget.label
 
@@ -930,7 +930,7 @@ private fun FloatingWidgetCard(
                             if (selected) Text("✓", color = NavyDark, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                         Spacer(Modifier.width(8.dp))
-                        val previewState = if (control == WidgetQuickControl.BRIGHTNESS) true else selected
+                        val previewState: Int? = if (selected) 1 else 0
                         Image(
                             painter = painterResource(id = control.iconRes(previewState)),
                             contentDescription = null,
@@ -1715,6 +1715,8 @@ private fun CloudDiagnosticsCard(
  * Temporary, car-side verification UI for a fixed set of autoservice writes.
  * It deliberately exposes no editable fid, value, or shell input. Results are additionally
  * emitted to logcat with the `AUTOSERVICE_DIAG` marker by AdbOnDeviceClient.
+ * Commands already verified on DiLink 3 (`way`) are folded into an accordion; only the
+ * commands still to be checked on DLINK5 stay visible.
  */
 @Composable
 private fun DirectAutoserviceDiagnosticsCard(
@@ -1728,11 +1730,13 @@ private fun DirectAutoserviceDiagnosticsCard(
     val context = LocalContext.current
     val isRecording by LogRecorder.isRecording.collectAsStateWithLifecycle()
     val hasLog = isRecording || LogRecorder.hasLog(context)
+    var verifiedExpanded by rememberSaveable { mutableStateOf(false) }
 
     GatewayCard {
         Text("Проверка прямых команд", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(
             "Временно: команды идут напрямую в autoservice через on-device ADB, минуя di+. " +
+                "Ниже оставлены только команды, которые ещё нужно проверить на DLINK5. " +
                 "Сначала проверьте на стоящей машине (P). В движении — только на закрытой площадке " +
                 "и с пассажиром, который нажимает кнопки. После каждого нажатия проверьте результат на автомобиле.",
             color = AccentOrange,
@@ -1745,34 +1749,19 @@ private fun DirectAutoserviceDiagnosticsCard(
             actions = listOf("ПРОВЕРИТЬ СОСТОЯНИЕ" to onCheck),
             running = running,
         )
-        DirectCallbackRow(
-            title = "Сценарий одной кнопкой",
-            hint = "Кнопка как в запросе: дворники в сервисный режим + обдув лобового. Сначала проверьте обе команды по отдельности.",
-            actions = listOf("ОБА ВКЛ" to { onScenario(true) }, "ОБА ВЫКЛ" to { onScenario(false) }),
-            running = running,
-        )
+        Text("Проверить на DLINK5", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         DirectControlRow(
-            title = "Климат",
-            actions = listOf("ВЫКЛ" to AutoserviceActuation.AC_POWER_OFF, "ВКЛ" to AutoserviceActuation.AC_POWER_ON),
+            title = "Плафоны салона",
+            hint = "1023/1330643002: 2 — включить, 1 — выключить, read-back нет. На way (DiLink 3) работает; " +
+                "на DLINK5 пользователь сообщает, что плафоны не зажигаются — проверьте визуально ВКЛ и ВЫКЛ.",
+            actions = listOf("ВЫКЛ" to AutoserviceActuation.INTERIOR_LIGHT_OFF, "ВКЛ" to AutoserviceActuation.INTERIOR_LIGHT_ON),
             running = running,
             onAction = onAction,
         )
         DirectControlRow(
-            title = "Режим климата",
-            actions = listOf("РУЧНОЙ" to AutoserviceActuation.AC_MANUAL, "AUTO" to AutoserviceActuation.AC_AUTO),
-            running = running,
-            onAction = onAction,
-        )
-        DirectControlRow(
-            title = "Рециркуляция",
-            actions = listOf("НАРУЖНЫЙ" to AutoserviceActuation.AC_RECIRCULATION_FRESH, "ВНУТРЕННИЙ" to AutoserviceActuation.AC_RECIRCULATION_INTERNAL),
-            running = running,
-            onAction = onAction,
-        )
-        DirectControlRow(
-            title = "Заднее стекло",
-            hint = "Кандидат из firmware: нет read-back, на машине ещё не проверен.",
-            actions = listOf("ВЫКЛ" to AutoserviceActuation.AC_REAR_DEFROST_OFF, "ВКЛ" to AutoserviceActuation.AC_REAR_DEFROST_ON),
+            title = "ДХО",
+            hint = "1004/1125122118: 1 — вкл, 2 — выкл; read-back 985661476. На DLINK5 после «ВЫКЛ» read-back остался 1 — проверьте физически оба состояния.",
+            actions = listOf("ВЫКЛ" to AutoserviceActuation.DRL_OFF, "ВКЛ" to AutoserviceActuation.DRL_ON),
             running = running,
             onAction = onAction,
         )
@@ -1790,81 +1779,113 @@ private fun DirectAutoserviceDiagnosticsCard(
             running = running,
             onAction = onAction,
         )
-        DirectControlRow(
-            title = "ДХО",
-            actions = listOf("ВЫКЛ" to AutoserviceActuation.DRL_OFF, "ВКЛ" to AutoserviceActuation.DRL_ON),
+        DirectCallbackRow(
+            title = "Сценарий одной кнопкой",
+            hint = "Кнопка как в запросе: дворники в сервисный режим + обдув лобового. Сначала проверьте обе команды по отдельности.",
+            actions = listOf("ОБА ВКЛ" to { onScenario(true) }, "ОБА ВЫКЛ" to { onScenario(false) }),
             running = running,
-            onAction = onAction,
         )
-        DirectControlRow(
-            title = "Подогрев водителя",
-            actions = listOf(
-                "ВЫКЛ" to AutoserviceActuation.DRIVER_SEAT_HEAT_OFF,
-                "1" to AutoserviceActuation.DRIVER_SEAT_HEAT_LEVEL_1,
-                "2" to AutoserviceActuation.DRIVER_SEAT_HEAT_LEVEL_2,
-            ),
-            running = running,
-            onAction = onAction,
-        )
-        DirectControlRow(
-            title = "Подогрев пассажира",
-            actions = listOf(
-                "ВЫКЛ" to AutoserviceActuation.PASSENGER_SEAT_HEAT_OFF,
-                "1" to AutoserviceActuation.PASSENGER_SEAT_HEAT_LEVEL_1,
-                "2" to AutoserviceActuation.PASSENGER_SEAT_HEAT_LEVEL_2,
-            ),
-            running = running,
-            onAction = onAction,
-        )
-        Text(
-            "Вентиляция сидений — тест. Нажмите каждую кнопку, посмотрите на сиденье и пришлите " +
-                "строки из «Результаты этого запуска».",
-            color = AccentOrange,
-            fontSize = 11.sp,
-            lineHeight = 15.sp,
-        )
-        DirectControlRow(
-            title = "Вентиляция водителя",
-            hint = "Поле записи из прошивки (1125122064).",
-            actions = listOf(
-                "ВЫКЛ" to AutoserviceActuation.DRIVER_SEAT_VENT_SET_OFF,
-                "1" to AutoserviceActuation.DRIVER_SEAT_VENT_SET_LEVEL_1,
-                "2" to AutoserviceActuation.DRIVER_SEAT_VENT_SET_LEVEL_2,
-            ),
-            running = running,
-            onAction = onAction,
-        )
-        DirectControlRow(
-            title = "Вентиляция пассажира",
-            hint = "Поле записи из прошивки (1125122072).",
-            actions = listOf(
-                "ВЫКЛ" to AutoserviceActuation.PASSENGER_SEAT_VENT_SET_OFF,
-                "1" to AutoserviceActuation.PASSENGER_SEAT_VENT_SET_LEVEL_1,
-                "2" to AutoserviceActuation.PASSENGER_SEAT_VENT_SET_LEVEL_2,
-            ),
-            running = running,
-            onAction = onAction,
-        )
-        DirectControlRow(
-            title = "Вентиляция водителя · из списка",
-            hint = "Команды из присланного списка как есть (1335885832).",
-            actions = listOf(
-                "ВЫКЛ" to AutoserviceActuation.DRIVER_SEAT_VENT_SHEET_OFF,
-                "СЛАБО" to AutoserviceActuation.DRIVER_SEAT_VENT_SHEET_LEVEL_1,
-            ),
-            running = running,
-            onAction = onAction,
-        )
-        DirectControlRow(
-            title = "Вентиляция пассажира · из списка",
-            hint = "Команды из присланного списка как есть (1335885840).",
-            actions = listOf(
-                "ВЫКЛ" to AutoserviceActuation.PASSENGER_SEAT_VENT_SHEET_OFF,
-                "СЛАБО" to AutoserviceActuation.PASSENGER_SEAT_VENT_SHEET_LEVEL_1,
-            ),
-            running = running,
-            onAction = onAction,
-        )
+        DirectVerifiedAccordion(
+            title = "Проверено на DiLink 3 (way)",
+            subtitle = "Эти команды уже подтверждены на way; разверните, только если нужно перепроверить их на DLINK5.",
+            expanded = verifiedExpanded,
+            onToggle = { verifiedExpanded = !verifiedExpanded },
+        ) {
+            DirectControlRow(
+                title = "Климат",
+                actions = listOf("ВЫКЛ" to AutoserviceActuation.AC_POWER_OFF, "ВКЛ" to AutoserviceActuation.AC_POWER_ON),
+                running = running,
+                onAction = onAction,
+            )
+            DirectControlRow(
+                title = "Режим климата",
+                actions = listOf("РУЧНОЙ" to AutoserviceActuation.AC_MANUAL, "AUTO" to AutoserviceActuation.AC_AUTO),
+                running = running,
+                onAction = onAction,
+            )
+            DirectControlRow(
+                title = "Рециркуляция",
+                actions = listOf("НАРУЖНЫЙ" to AutoserviceActuation.AC_RECIRCULATION_FRESH, "ВНУТРЕННИЙ" to AutoserviceActuation.AC_RECIRCULATION_INTERNAL),
+                running = running,
+                onAction = onAction,
+            )
+            DirectControlRow(
+                title = "Заднее стекло",
+                hint = "Проверено на way: 1/0 принято, включение/выключение видно; read-back нет.",
+                actions = listOf("ВЫКЛ" to AutoserviceActuation.AC_REAR_DEFROST_OFF, "ВКЛ" to AutoserviceActuation.AC_REAR_DEFROST_ON),
+                running = running,
+                onAction = onAction,
+            )
+            DirectControlRow(
+                title = "Подогрев водителя",
+                actions = listOf(
+                    "ВЫКЛ" to AutoserviceActuation.DRIVER_SEAT_HEAT_OFF,
+                    "1" to AutoserviceActuation.DRIVER_SEAT_HEAT_LEVEL_1,
+                    "2" to AutoserviceActuation.DRIVER_SEAT_HEAT_LEVEL_2,
+                ),
+                running = running,
+                onAction = onAction,
+            )
+            DirectControlRow(
+                title = "Подогрев пассажира",
+                actions = listOf(
+                    "ВЫКЛ" to AutoserviceActuation.PASSENGER_SEAT_HEAT_OFF,
+                    "1" to AutoserviceActuation.PASSENGER_SEAT_HEAT_LEVEL_1,
+                    "2" to AutoserviceActuation.PASSENGER_SEAT_HEAT_LEVEL_2,
+                ),
+                running = running,
+                onAction = onAction,
+            )
+            Text(
+                "Вентиляция сидений — подтверждена владельцем на машине с вентиляцией; на way не установлена. " +
+                    "Нажмите каждую кнопку, посмотрите на сиденье и пришлите строки из «Результаты этого запуска».",
+                color = AccentOrange,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+            )
+            DirectControlRow(
+                title = "Вентиляция водителя",
+                hint = "Поле записи из прошивки (1125122064).",
+                actions = listOf(
+                    "ВЫКЛ" to AutoserviceActuation.DRIVER_SEAT_VENT_SET_OFF,
+                    "1" to AutoserviceActuation.DRIVER_SEAT_VENT_SET_LEVEL_1,
+                    "2" to AutoserviceActuation.DRIVER_SEAT_VENT_SET_LEVEL_2,
+                ),
+                running = running,
+                onAction = onAction,
+            )
+            DirectControlRow(
+                title = "Вентиляция пассажира",
+                hint = "Поле записи из прошивки (1125122072).",
+                actions = listOf(
+                    "ВЫКЛ" to AutoserviceActuation.PASSENGER_SEAT_VENT_SET_OFF,
+                    "1" to AutoserviceActuation.PASSENGER_SEAT_VENT_SET_LEVEL_1,
+                    "2" to AutoserviceActuation.PASSENGER_SEAT_VENT_SET_LEVEL_2,
+                ),
+                running = running,
+                onAction = onAction,
+            )
+            DirectControlRow(
+                title = "Вентиляция водителя · из списка",
+                hint = "Команды из присланного списка как есть (1335885832).",
+                actions = listOf(
+                    "ВЫКЛ" to AutoserviceActuation.DRIVER_SEAT_VENT_SHEET_OFF,
+                    "СЛАБО" to AutoserviceActuation.DRIVER_SEAT_VENT_SHEET_LEVEL_1,
+                ),
+                running = running,
+                onAction = onAction,
+            )
+            DirectControlRow(
+                title = "Вентиляция пассажира · из списка",
+                hint = "Команды из присланного списка как есть (1335885840).",
+                actions = listOf(
+                    "ВЫКЛ" to AutoserviceActuation.PASSENGER_SEAT_VENT_SHEET_OFF,
+                    "СЛАБО" to AutoserviceActuation.PASSENGER_SEAT_VENT_SHEET_LEVEL_1,
+                ),
+                running = running,
+                onAction = onAction,
+            )
+        }
         Gap(4.dp)
         Text("Лог для отправки", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         Text(
@@ -1937,6 +1958,48 @@ private fun DirectAutoserviceDiagnosticsCard(
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = CardSurfaceElevated, contentColor = TextSecondary),
             ) { Text("Очистить результаты", fontSize = 12.sp) }
+        }
+    }
+}
+
+/** Collapsible header for commands already verified on DiLink 3; hidden by default. */
+@Composable
+private fun DirectVerifiedAccordion(
+    title: String,
+    subtitle: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(CardSurfaceElevated)
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(subtitle, color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp)
+            }
+            Text(if (expanded) "▾" else "▸", color = TextSecondary, fontSize = 16.sp)
+        }
+        if (expanded) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                content = content,
+            )
         }
     }
 }

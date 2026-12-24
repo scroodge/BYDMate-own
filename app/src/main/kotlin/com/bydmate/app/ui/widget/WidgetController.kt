@@ -89,7 +89,7 @@ object WidgetController {
     private var commandScope: CoroutineScope? = null
     private var commandPendingState = mutableStateOf(false)
     /** Toggle state per quick control; read directly from autoservice when the panel opens. */
-    private val quickStates = mutableStateOf<Map<WidgetQuickControl, Boolean?>>(emptyMap())
+    private val quickStates = mutableStateOf<Map<WidgetQuickControl, Int?>>(emptyMap())
 
     private var dataScope: CoroutineScope? = null
     private var dataJob: Job? = null
@@ -140,7 +140,7 @@ object WidgetController {
             commandScope = scope
             scope.launch {
                 WidgetAutoOffTimers.events.collect { control ->
-                    quickStates.value = quickStates.value + (control to false)
+                    quickStates.value = quickStates.value + (control to 0)
                 }
             }
         }
@@ -786,25 +786,33 @@ object WidgetController {
         restartQuickControlsAutoHide(appCtx)
         if (commandPendingState.value) return
         WidgetBeep.play()
-        sendQuickControl(appCtx, control, enabled = quickStates.value[control] != true)
+        val next = nextQuickControlLevel(control, quickStates.value[control])
+        sendQuickControl(appCtx, control, level = next)
     }
 
-    private fun sendQuickControl(context: Context, control: WidgetQuickControl, enabled: Boolean) {
+    private fun sendQuickControl(context: Context, control: WidgetQuickControl, level: Int) {
         if (commandPendingState.value) return
         val scope = commandScope ?: return
         commandPendingState.value = true
         scope.launch {
             val result = try {
-                quickExecutor(context).set(control, enabled)
+                quickExecutor(context).set(control, level)
             } catch (e: Exception) {
                 Log.e(TAG, "quick control failed: ${e.message}")
                 WidgetQuickCommandExecutor.Result.Failed
             }
             commandPendingState.value = false
             if (result is WidgetQuickCommandExecutor.Result.Sent) {
-                quickStates.value = quickStates.value + (control to enabled)
-                if (enabled) WidgetAutoOffTimers.schedule(context, control)
-                else WidgetAutoOffTimers.cancel(context, control)
+                quickStates.value = quickStates.value + (control to level)
+                if (level > 0) {
+                    // Levels 1→2 must not restart the same 15-minute window.
+                    val deadline = WidgetPreferences(context).getTimerDeadline(control)
+                    if (deadline <= System.currentTimeMillis()) {
+                        WidgetAutoOffTimers.schedule(context, control)
+                    }
+                } else {
+                    WidgetAutoOffTimers.cancel(context, control)
+                }
             } else {
                 refreshQuickControlStates(context)
             }

@@ -38,7 +38,7 @@ class WidgetQuickCommandExecutor @Inject constructor(
      * same on-device ADB shell. Rear-window defrost has no read-back fid and is intentionally
      * omitted so the controller's optimistic value survives a refresh.
      */
-    suspend fun readQuickControlStates(): Map<WidgetQuickControl, Boolean?> {
+    suspend fun readQuickControlStates(): Map<WidgetQuickControl, Int?> {
         if (!ensureAdb()) return emptyMap()
         val reads = listOf(
             AutoserviceRead(FidRegistry.TX_GET_INT, 1023, FID_DRIVER_SEAT_HEAT),      // 0
@@ -53,27 +53,34 @@ class WidgetQuickCommandExecutor @Inject constructor(
         val values = adbClient.execAutoserviceReads(reads) ?: return emptyMap()
         val brightness = runCatching { adbClient.readScreenBrightness() }.getOrNull()
 
-        val states = mutableMapOf<WidgetQuickControl, Boolean?>()
-        // Separate per-seat controls: one tile per front seat heater.
-        states[WidgetQuickControl.DRIVER_SEAT_HEAT] = seatHeatOn(values.getOrNull(0))
-        states[WidgetQuickControl.PASSENGER_SEAT_HEAT] = seatHeatOn(values.getOrNull(1))
-        states[WidgetQuickControl.DRIVER_SEAT_VENT] = seatVentOn(values.getOrNull(2))
-        states[WidgetQuickControl.PASSENGER_SEAT_VENT] = seatVentOn(values.getOrNull(3))
-        states[WidgetQuickControl.RECIRCULATION] = recirculationInternal(values.getOrNull(4))
-        states[WidgetQuickControl.AUTO_CLIMATE] = autoClimateActive(values.getOrNull(5))
-        states[WidgetQuickControl.WIPER_SERVICE] = wiperServiceOn(values.getOrNull(6))
-        states[WidgetQuickControl.DRL] = drlOn(values.getOrNull(7))
+        val states = mutableMapOf<WidgetQuickControl, Int?>()
+        // Separate per-seat controls with distinct off / level 1 / level 2 states.
+        states[WidgetQuickControl.DRIVER_SEAT_HEAT] = seatHeatLevel(values.getOrNull(0))
+        states[WidgetQuickControl.PASSENGER_SEAT_HEAT] = seatHeatLevel(values.getOrNull(1))
+        states[WidgetQuickControl.DRIVER_SEAT_VENT] = seatVentLevel(values.getOrNull(2))
+        states[WidgetQuickControl.PASSENGER_SEAT_VENT] = seatVentLevel(values.getOrNull(3))
+        states[WidgetQuickControl.RECIRCULATION] = recirculationInternal(values.getOrNull(4)).toLevel()
+        states[WidgetQuickControl.AUTO_CLIMATE] = autoClimateActive(values.getOrNull(5)).toLevel()
+        states[WidgetQuickControl.WIPER_SERVICE] = wiperServiceOn(values.getOrNull(6)).toLevel()
+        states[WidgetQuickControl.DRL] = drlOn(values.getOrNull(7)).toLevel()
         if (brightness != null) {
-            states[WidgetQuickControl.BRIGHTNESS] = brightnessDayActive(brightness)
+            states[WidgetQuickControl.BRIGHTNESS] = brightnessDayActive(brightness).toLevel()
         }
         return states
     }
 
     /**
-     * Toggles one of the 9 large quick-panel tiles. `enabled` is the desired boolean state:
-     * for BRIGHTNESS `true` means Day and `false` means Night.
+     * Sets one quick-panel control to [level]: seat heat and seat ventilation use
+     * 0 = off, 1 = level 1, 2 = level 2; all other controls use 0 = off/night, 1 = on/day.
      */
-    suspend fun set(control: WidgetQuickControl, enabled: Boolean): Result {
+    suspend fun set(control: WidgetQuickControl, level: Int): Result {
+        val isSeatLevel = control == WidgetQuickControl.DRIVER_SEAT_HEAT ||
+            control == WidgetQuickControl.PASSENGER_SEAT_HEAT ||
+            control == WidgetQuickControl.DRIVER_SEAT_VENT ||
+            control == WidgetQuickControl.PASSENGER_SEAT_VENT
+        val maxLevel = if (isSeatLevel) 2 else 1
+        if (level !in 0..maxLevel) return Result.Failed
+        val enabled = level == 1
         val data = TrackingService.lastData.value
         if (control != WidgetQuickControl.BRIGHTNESS) {
             // Comfort controls are intentionally usable while driving (same rule as climate).
@@ -93,34 +100,30 @@ class WidgetQuickCommandExecutor @Inject constructor(
         if (!ensureAdb()) return Result.Failed
 
         return when (control) {
-            // Separate per-seat seat heaters: each tile drives and verifies one front seat.
+            // Separate per-seat seat heaters: 0 off / 1 level 1 / 2 level 2.
             WidgetQuickControl.DRIVER_SEAT_HEAT -> {
-                val action = if (enabled) AutoserviceActuation.DRIVER_SEAT_HEAT_LEVEL_2
-                else AutoserviceActuation.DRIVER_SEAT_HEAT_OFF
+                val action = heatLevelAction(control, level) ?: return Result.Failed
                 if (runVerifiedActions(listOf(action))) {
-                    Result.Sent("Подогрев водителя: ${if (enabled) "включено" else "выключено"}")
+                    Result.Sent("Подогрев водителя: ${levelLabel(level)}")
                 } else Result.Failed
             }
             WidgetQuickControl.PASSENGER_SEAT_HEAT -> {
-                val action = if (enabled) AutoserviceActuation.PASSENGER_SEAT_HEAT_LEVEL_2
-                else AutoserviceActuation.PASSENGER_SEAT_HEAT_OFF
+                val action = heatLevelAction(control, level) ?: return Result.Failed
                 if (runVerifiedActions(listOf(action))) {
-                    Result.Sent("Подогрев пассажира: ${if (enabled) "включено" else "выключено"}")
+                    Result.Sent("Подогрев пассажира: ${levelLabel(level)}")
                 } else Result.Failed
             }
-            // Separate per-seat ventilation: each tile drives and verifies one front seat.
+            // Separate per-seat ventilation: 0 off / 1 level 1 / 2 level 2.
             WidgetQuickControl.DRIVER_SEAT_VENT -> {
-                val action = if (enabled) AutoserviceActuation.DRIVER_SEAT_VENT_SET_LEVEL_2
-                else AutoserviceActuation.DRIVER_SEAT_VENT_SET_OFF
+                val action = ventLevelAction(control, level) ?: return Result.Failed
                 if (runVerifiedActions(listOf(action))) {
-                    Result.Sent("Обдув водителя: ${if (enabled) "включено" else "выключено"}")
+                    Result.Sent("Обдув водителя: ${levelLabel(level)}")
                 } else Result.Failed
             }
             WidgetQuickControl.PASSENGER_SEAT_VENT -> {
-                val action = if (enabled) AutoserviceActuation.PASSENGER_SEAT_VENT_SET_LEVEL_2
-                else AutoserviceActuation.PASSENGER_SEAT_VENT_SET_OFF
+                val action = ventLevelAction(control, level) ?: return Result.Failed
                 if (runVerifiedActions(listOf(action))) {
-                    Result.Sent("Обдув пассажира: ${if (enabled) "включено" else "выключено"}")
+                    Result.Sent("Обдув пассажира: ${levelLabel(level)}")
                 } else Result.Failed
             }
             WidgetQuickControl.REAR_DEFROST -> {
@@ -157,8 +160,9 @@ class WidgetQuickCommandExecutor @Inject constructor(
                 } else Result.Failed
             }
             WidgetQuickControl.BRIGHTNESS -> {
-                val ok = runCatching { adbClient.setScreenBrightness(day = enabled) }.getOrDefault(false)
-                if (ok) Result.Sent("Яркость планшета: ${if (enabled) "день" else "ночь"}")
+                val day = level == 1
+                val ok = runCatching { adbClient.setScreenBrightness(day = day) }.getOrDefault(false)
+                if (ok) Result.Sent("Яркость планшета: ${if (day) "день" else "ночь"}")
                 else Result.Failed
             }
         }
@@ -236,17 +240,66 @@ private const val FID_PASSENGER_SEAT_HEAT = 1335885843
 private const val FID_DRIVER_SEAT_VENT = 1335885832
 private const val FID_PASSENGER_SEAT_VENT = 1335885840
 
-/** Seat-heat read value: 1 off, 2 level 1, 3 level 2; anything else is unknown. */
-internal fun seatHeatOn(raw: Int?): Boolean? = when (raw) {
-    1 -> false
-    2, 3 -> true
+/** Seat-heat read value: 1 off, 2 level 1, 3 level 2 → 0 / 1 / 2; else unknown. */
+internal fun seatHeatLevel(raw: Int?): Int? = when (raw) {
+    1 -> 0
+    2 -> 1
+    3 -> 2
     else -> null
 }
 
 /** Seat-ventilation read value uses the same 1 off / 2 level 1 / 3 level 2 encoding. */
-internal fun seatVentOn(raw: Int?): Boolean? = when (raw) {
-    1 -> false
-    2, 3 -> true
+internal fun seatVentLevel(raw: Int?): Int? = when (raw) {
+    1 -> 0
+    2 -> 1
+    3 -> 2
+    else -> null
+}
+
+/** Backwards-compatible boolean view used by older tests/diagnostics. */
+internal fun seatHeatOn(raw: Int?): Boolean? = seatHeatLevel(raw)?.let { it > 0 }
+
+/** Backwards-compatible boolean view used by older tests/diagnostics. */
+internal fun seatVentOn(raw: Int?): Boolean? = seatVentLevel(raw)?.let { it > 0 }
+
+internal fun Boolean?.toLevel(): Int? = this?.let { if (it) 1 else 0 }
+
+internal fun levelLabel(level: Int): String = when (level) {
+    0 -> "выключено"
+    1 -> "уровень 1"
+    2 -> "уровень 2"
+    else -> "?"
+}
+
+internal fun heatLevelAction(control: WidgetQuickControl, level: Int): AutoserviceActuation? = when (control) {
+    WidgetQuickControl.DRIVER_SEAT_HEAT -> when (level) {
+        0 -> AutoserviceActuation.DRIVER_SEAT_HEAT_OFF
+        1 -> AutoserviceActuation.DRIVER_SEAT_HEAT_LEVEL_1
+        2 -> AutoserviceActuation.DRIVER_SEAT_HEAT_LEVEL_2
+        else -> null
+    }
+    WidgetQuickControl.PASSENGER_SEAT_HEAT -> when (level) {
+        0 -> AutoserviceActuation.PASSENGER_SEAT_HEAT_OFF
+        1 -> AutoserviceActuation.PASSENGER_SEAT_HEAT_LEVEL_1
+        2 -> AutoserviceActuation.PASSENGER_SEAT_HEAT_LEVEL_2
+        else -> null
+    }
+    else -> null
+}
+
+internal fun ventLevelAction(control: WidgetQuickControl, level: Int): AutoserviceActuation? = when (control) {
+    WidgetQuickControl.DRIVER_SEAT_VENT -> when (level) {
+        0 -> AutoserviceActuation.DRIVER_SEAT_VENT_SET_OFF
+        1 -> AutoserviceActuation.DRIVER_SEAT_VENT_SET_LEVEL_1
+        2 -> AutoserviceActuation.DRIVER_SEAT_VENT_SET_LEVEL_2
+        else -> null
+    }
+    WidgetQuickControl.PASSENGER_SEAT_VENT -> when (level) {
+        0 -> AutoserviceActuation.PASSENGER_SEAT_VENT_SET_OFF
+        1 -> AutoserviceActuation.PASSENGER_SEAT_VENT_SET_LEVEL_1
+        2 -> AutoserviceActuation.PASSENGER_SEAT_VENT_SET_LEVEL_2
+        else -> null
+    }
     else -> null
 }
 

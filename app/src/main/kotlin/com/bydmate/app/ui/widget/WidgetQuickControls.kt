@@ -92,6 +92,16 @@ internal fun quickPanelHeightDp(config: WidgetPanelConfig, includeHeader: Boolea
     return height
 }
 
+internal fun nextQuickControlLevel(control: WidgetQuickControl, current: Int?): Int =
+    when (control) {
+        WidgetQuickControl.DRIVER_SEAT_HEAT,
+        WidgetQuickControl.PASSENGER_SEAT_HEAT,
+        WidgetQuickControl.DRIVER_SEAT_VENT,
+        WidgetQuickControl.PASSENGER_SEAT_VENT,
+        -> ((current ?: 0) + 1) % 3
+        else -> if (current == 1) 0 else 1
+    }
+
 internal fun WidgetQuickControl.label(): String = when (this) {
     WidgetQuickControl.DRIVER_SEAT_HEAT -> "ПОДОГРЕВ ВОДИТЕЛЯ"
     WidgetQuickControl.PASSENGER_SEAT_HEAT -> "ПОДОГРЕВ ПАССАЖИРА"
@@ -106,48 +116,71 @@ internal fun WidgetQuickControl.label(): String = when (this) {
 }
 
 /**
- * Neon line-art icon raster extracted from the owner's reference sheets. Active tiles show
- * the coloured neon variant; inactive tiles show gray (or the reference's alternate colour
- * for two-mode controls like brightness day/night and fresh/recirculated air).
+ * Neon line-art icon raster extracted from the owner's reference sheets. The level is:
+ * 0/null = off, 1 = level 1 (or single on state), 2 = level 2 for seat heat/vent.
+ * Brightness uses 1 = day (sun), 0 = night (moon), null = combined sun+moon.
  */
-internal fun WidgetQuickControl.iconRes(active: Boolean?): Int = when (this) {
-    WidgetQuickControl.DRIVER_SEAT_HEAT ->
-        if (active == true) R.drawable.qc_heat_driver_on else R.drawable.qc_heat_driver_off
-    WidgetQuickControl.PASSENGER_SEAT_HEAT ->
-        if (active == true) R.drawable.qc_heat_passenger_on else R.drawable.qc_heat_passenger_off
-    WidgetQuickControl.DRIVER_SEAT_VENT ->
-        if (active == true) R.drawable.qc_vent_driver_on else R.drawable.qc_vent_driver_off
-    WidgetQuickControl.PASSENGER_SEAT_VENT ->
-        if (active == true) R.drawable.qc_vent_passenger_on else R.drawable.qc_vent_passenger_off
+internal fun WidgetQuickControl.iconRes(level: Int?): Int = when (this) {
+    WidgetQuickControl.DRIVER_SEAT_HEAT -> when (level) {
+        1 -> R.drawable.qc_heat_driver_l1
+        2 -> R.drawable.qc_heat_driver_l2
+        else -> R.drawable.qc_heat_driver_off
+    }
+    WidgetQuickControl.PASSENGER_SEAT_HEAT -> when (level) {
+        1 -> R.drawable.qc_heat_passenger_l1
+        2 -> R.drawable.qc_heat_passenger_l2
+        else -> R.drawable.qc_heat_passenger_off
+    }
+    WidgetQuickControl.DRIVER_SEAT_VENT -> when (level) {
+        1 -> R.drawable.qc_vent_driver_l1
+        2 -> R.drawable.qc_vent_driver_l2
+        else -> R.drawable.qc_vent_driver_off
+    }
+    WidgetQuickControl.PASSENGER_SEAT_VENT -> when (level) {
+        1 -> R.drawable.qc_vent_passenger_l1
+        2 -> R.drawable.qc_vent_passenger_l2
+        else -> R.drawable.qc_vent_passenger_off
+    }
     WidgetQuickControl.REAR_DEFROST ->
-        if (active == true) R.drawable.qc_defrost_on else R.drawable.qc_defrost_off
+        if (level == 1) R.drawable.qc_defrost_on else R.drawable.qc_defrost_off
     WidgetQuickControl.RECIRCULATION ->
-        if (active == true) R.drawable.qc_recirc_on else R.drawable.qc_recirc_off
+        if (level == 1) R.drawable.qc_recirc_on else R.drawable.qc_recirc_off
     WidgetQuickControl.AUTO_CLIMATE ->
-        if (active == true) R.drawable.qc_auto_on else R.drawable.qc_auto_off
+        if (level == 1) R.drawable.qc_auto_on else R.drawable.qc_auto_off
     WidgetQuickControl.WIPER_SERVICE ->
-        if (active == true) R.drawable.qc_wiper_on else R.drawable.qc_wiper_off
+        if (level == 1) R.drawable.qc_wiper_on else R.drawable.qc_wiper_off
     WidgetQuickControl.DRL ->
-        if (active == true) R.drawable.qc_drl_on else R.drawable.qc_drl_off
-    WidgetQuickControl.BRIGHTNESS -> when (active) {
-        true -> R.drawable.qc_brightness_day_on
-        false -> R.drawable.qc_brightness_moon_on
-        null -> R.drawable.qc_brightness_unknown
+        if (level == 1) R.drawable.qc_drl_on else R.drawable.qc_drl_off
+    WidgetQuickControl.BRIGHTNESS -> when (level) {
+        1 -> R.drawable.qc_brightness_day_on
+        0 -> R.drawable.qc_brightness_moon_on
+        else -> R.drawable.qc_brightness_unknown
     }
 }
 
-/** Accent used for an active tile's border, state label and glow; matches the neon art. */
+/** Accent used for an active tile's border, background and glow; matches the neon art. */
 internal fun WidgetQuickControl.activeColor(): Color = when (this) {
     WidgetQuickControl.DRIVER_SEAT_HEAT -> Color(0xFFFACC15)
     WidgetQuickControl.PASSENGER_SEAT_HEAT -> Color(0xFFFACC15)
     WidgetQuickControl.DRIVER_SEAT_VENT -> AccentGreen
-    WidgetQuickControl.PASSENGER_SEAT_VENT -> Color(0xFF38BDF8)
+    WidgetQuickControl.PASSENGER_SEAT_VENT -> AccentGreen
     WidgetQuickControl.REAR_DEFROST -> Color(0xFFFACC15)
     WidgetQuickControl.RECIRCULATION -> Color(0xFFFACC15)
     WidgetQuickControl.AUTO_CLIMATE -> AccentGreen
     WidgetQuickControl.WIPER_SERVICE -> Color(0xFF7DD3FC)
     WidgetQuickControl.DRL -> AccentGreen
     WidgetQuickControl.BRIGHTNESS -> Color(0xFFFACC15)
+}
+
+/** Level-aware accent: seat heat L1 yellow / L2 red; seat vent L1 green / L2 blue. */
+internal fun WidgetQuickControl.accentColor(level: Int?): Color = when (this) {
+    WidgetQuickControl.DRIVER_SEAT_HEAT,
+    WidgetQuickControl.PASSENGER_SEAT_HEAT,
+    -> if (level == 2) Color(0xFFFF5A5A) else Color(0xFFFACC15)
+    WidgetQuickControl.DRIVER_SEAT_VENT,
+    WidgetQuickControl.PASSENGER_SEAT_VENT,
+    -> if (level == 2) Color(0xFF38BDF8) else AccentGreen
+    else -> activeColor()
 }
 
 /**
@@ -162,7 +195,7 @@ internal fun WidgetQuickControlsView(
     config: WidgetPanelConfig,
     isStandalone: Boolean,
     commandPending: Boolean,
-    states: Map<WidgetQuickControl, Boolean?>,
+    states: Map<WidgetQuickControl, Int?>,
     onToggle: (WidgetQuickControl) -> Unit,
     onDragHeader: ((Float, Float) -> Unit)? = null,
     onDragEnd: (() -> Unit)? = null,
@@ -246,7 +279,7 @@ internal fun WidgetQuickControlsView(
                                 QuickControlTile(
                                     modifier = Modifier.weight(1f),
                                     control = control,
-                                    active = states[control],
+                                    level = states[control],
                                     commandPending = commandPending,
                                     buttonScale = config.buttonScale,
                                     iconScale = config.iconScale,
@@ -268,14 +301,14 @@ internal fun WidgetQuickControlsView(
 private fun QuickControlTile(
     modifier: Modifier,
     control: WidgetQuickControl,
-    active: Boolean?,
+    level: Int?,
     commandPending: Boolean,
     buttonScale: Float,
     iconScale: Float,
     onClick: () -> Unit,
 ) {
-    val accent = control.activeColor()
-    val isActive = active == true
+    val accent = control.accentColor(level)
+    val isActive = (level ?: 0) > 0
     val shape = RoundedCornerShape(12.dp)
     val background = if (isActive) accent.copy(alpha = 0.24f) else Color(0xFF16243A)
     val borderColor = if (isActive) accent else CardBorder
@@ -303,7 +336,7 @@ private fun QuickControlTile(
         val maxSide = minOf(maxWidth.value, maxHeight.value)
         val iconSide = (52f * buttonScale * iconScale).coerceAtMost(maxSide)
         Image(
-            painter = painterResource(id = control.iconRes(active)),
+            painter = painterResource(id = control.iconRes(level)),
             contentDescription = control.label(),
             modifier = Modifier.size(iconSide.dp),
         )

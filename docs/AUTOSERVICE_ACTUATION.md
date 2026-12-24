@@ -22,15 +22,13 @@ The wide quick panel (`WidgetQuickControlsView`) uses only the fixed
 [`AutoserviceActuation`](../app/src/main/kotlin/com/bydmate/app/data/autoservice/AdbOnDeviceClient.kt)
 enum entries below:
 
-- **Подогрев водителя** — `1023/1125122068` level 2 / off, read-back `1335885835`
-  (verified on `way`). Independent tile.
-- **Подогрев пассажира** — `1023/1125122076` level 2 / off, read-back `1335885843`
-  (verified on `way`). Independent tile; driver and passenger heat are controlled separately.
-- **Обдув водителя** — `1023/1125122064` level 2 / off, read-back `1335885832`.
-  Independent tile; `way` has no ventilated seats (`0xFFFF`), owner confirmed ventilation
-  works on a fitted car 2026-12-23.
-- **Обдув пассажира** — `1023/1125122072` level 2 / off, read-back `1335885840`.
-  Independent tile; same confirmation.
+- **Подогрев водителя** — `1023/1125122068`, read-back `1335885835`: three levels
+  (1 off · 2 level 1 · 3 level 2). Tile cycles off → level 1 → level 2 → off.
+- **Подогрев пассажира** — `1023/1125122076`, read-back `1335885843`: same three levels.
+- **Обдув водителя** — `1023/1125122064`, read-back `1335885832`: off / level 1 / level 2.
+  `way` has no ventilated seats (`0xFFFF`); owner confirmed ventilation works on a fitted car.
+- **Обдув пассажира** — `1023/1125122072`, read-back `1335885840`: off / level 1 / level 2.
+  Same confirmation. Each seat tile cycles off → level 1 → level 2 → off independently.
 - **Заднее стекло** — `1000/501219357` 0/1, no read-back (optimistic state).
 - **Рециркуляция** — `1000/501219355` 0 fresh / 1 recirculated, read-back `1077936148`.
 - **Авто-обдув** — `1000/501219352` 0 AUTO / 1 manual (visual acceptance on `way`), read-back

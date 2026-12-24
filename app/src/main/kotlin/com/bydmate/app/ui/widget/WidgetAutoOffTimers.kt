@@ -103,7 +103,7 @@ object WidgetAutoOffTimers {
         while (attempt < MAX_ATTEMPTS) {
             attempt++
             result = try {
-                executor.set(control, enabled = false)
+                executor.set(control, level = 0)
             } catch (e: Exception) {
                 Log.w(TAG, "auto-off ${control.name} attempt $attempt failed: ${e.message}")
                 WidgetQuickCommandExecutor.Result.Failed
