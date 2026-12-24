@@ -64,6 +64,7 @@ class BYDMateApp : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         initOsmdroid()
+        com.bydmate.app.ui.widget.WidgetAutoOffTimers.initialize(this)
         appScope.launch {
             // Canonicalize shell-daemon ingress before this process starts normal upload work.
             val spool = daemonSpoolImporter.importReady()
@@ -173,7 +174,9 @@ class BYDMateApp : Application(), Configuration.Provider {
                 resumedCount = 0
                 WidgetController.setAppForegrounded(false)
                 val prefs = WidgetPreferences(app)
-                if (prefs.isEnabled() && Settings.canDrawOverlays(app)) {
+                if ((prefs.isEnabled() || prefs.isStandalonePanelEnabled()) &&
+                    Settings.canDrawOverlays(app)
+                ) {
                     WidgetController.attach(app)
                 }
             }

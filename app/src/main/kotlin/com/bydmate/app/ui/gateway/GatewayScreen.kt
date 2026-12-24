@@ -6,19 +6,23 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -89,6 +93,7 @@ import com.bydmate.app.ui.settings.SettingsViewModel
 import com.bydmate.app.ui.theme.AccentBlue
 import com.bydmate.app.ui.theme.AccentGreen
 import com.bydmate.app.ui.theme.AccentOrange
+import com.bydmate.app.ui.theme.CardBorder
 import com.bydmate.app.ui.theme.CardSurface
 import com.bydmate.app.ui.theme.CardSurfaceElevated
 import com.bydmate.app.ui.theme.NavyDark
@@ -96,6 +101,10 @@ import com.bydmate.app.ui.theme.NavyDeep
 import com.bydmate.app.ui.theme.TextMuted
 import com.bydmate.app.ui.theme.TextPrimary
 import com.bydmate.app.ui.theme.TextSecondary
+import com.bydmate.app.ui.widget.WidgetQuickControl
+import com.bydmate.app.ui.widget.activeColor
+import com.bydmate.app.ui.widget.iconRes
+import com.bydmate.app.ui.widget.label
 
 private const val ADB_GUIDE_URL =
     "https://github.com/scroodge/BYDMate-own/blob/main/docs/guides/dilink5-adb-activation-ru.pdf"
@@ -189,9 +198,25 @@ fun GatewayScreen(
             needsPermission = state.floatingWidgetNeedsPermission,
             scale = state.floatingWidgetScale,
             quickControlsEnabled = state.floatingWidgetQuickControlsEnabled,
+            panelScale = state.floatingWidgetPanelScale,
+            gridColumns = state.floatingWidgetGridColumns,
+            buttonScale = state.floatingWidgetButtonScale,
+            iconScale = state.floatingWidgetIconScale,
+            autoHideEnabled = state.floatingWidgetAutoHideEnabled,
+            autoHideSeconds = state.floatingWidgetAutoHideSeconds,
+            controls = state.floatingWidgetControls,
+            standaloneEnabled = state.floatingWidgetStandalonePanelEnabled,
             onEnabledChange = viewModel::setFloatingWidgetEnabled,
             onScaleChange = viewModel::setFloatingWidgetScale,
             onQuickControlsEnabledChange = viewModel::setFloatingWidgetQuickControlsEnabled,
+            onPanelScaleChange = viewModel::setFloatingWidgetPanelScale,
+            onGridColumnsChange = viewModel::setFloatingWidgetGridColumns,
+            onButtonScaleChange = viewModel::setFloatingWidgetButtonScale,
+            onIconScaleChange = viewModel::setFloatingWidgetIconScale,
+            onAutoHideEnabledChange = viewModel::setFloatingWidgetAutoHideEnabled,
+            onAutoHideSecondsChange = viewModel::setFloatingWidgetAutoHideSeconds,
+            onControlsChange = viewModel::setFloatingWidgetControls,
+            onStandaloneEnabledChange = viewModel::setFloatingWidgetStandalonePanelEnabled,
             strings = strings,
         )
     }
@@ -615,18 +640,35 @@ private fun FloatingWidgetCard(
     needsPermission: Boolean,
     scale: Float,
     quickControlsEnabled: Boolean,
+    panelScale: Float,
+    gridColumns: Int,
+    buttonScale: Float,
+    iconScale: Float,
+    autoHideEnabled: Boolean,
+    autoHideSeconds: Int,
+    controls: List<WidgetQuickControl>,
+    standaloneEnabled: Boolean,
     onEnabledChange: (Boolean) -> Unit,
     onScaleChange: (Float) -> Unit,
     onQuickControlsEnabledChange: (Boolean) -> Unit,
+    onPanelScaleChange: (Float) -> Unit,
+    onGridColumnsChange: (Int) -> Unit,
+    onButtonScaleChange: (Float) -> Unit,
+    onIconScaleChange: (Float) -> Unit,
+    onAutoHideEnabledChange: (Boolean) -> Unit,
+    onAutoHideSecondsChange: (Int) -> Unit,
+    onControlsChange: (List<WidgetQuickControl>) -> Unit,
+    onStandaloneEnabledChange: (Boolean) -> Unit,
     strings: GatewayStrings,
 ) {
     val context = LocalContext.current
-    // Live preview: while this card is on screen and the widget is enabled, pop the
-    // overlay over Settings so dragging the slider shows the resize immediately —
-    // see WidgetController.setPreviewMode. Stops on nav-away (Compose disposes this
-    // card when `section` switches away from SETTINGS).
-    DisposableEffect(enabled) {
-        if (enabled) com.bydmate.app.ui.widget.WidgetController.setPreviewMode(context, true)
+    // Live preview: while this card is on screen and either overlay is enabled, pop it over
+    // Settings so size/grid/order changes render immediately — see WidgetController.setPreviewMode.
+    // Keying on both toggles re-attaches when the compact widget or standalone panel is switched on.
+    DisposableEffect(enabled, standaloneEnabled) {
+        if (enabled || standaloneEnabled) {
+            com.bydmate.app.ui.widget.WidgetController.setPreviewMode(context, true)
+        }
         onDispose { com.bydmate.app.ui.widget.WidgetController.setPreviewMode(context, false) }
     }
     GatewayCard {
@@ -692,6 +734,277 @@ private fun FloatingWidgetCard(
                 ),
             )
         }
+
+        // --- Standalone large quick panel on the home screen ---
+        Gap(16.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(strings.widgetStandaloneToggle, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(strings.widgetStandaloneHint, color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp)
+            }
+            Switch(
+                checked = standaloneEnabled,
+                onCheckedChange = onStandaloneEnabledChange,
+                colors = bydSwitchColors(),
+            )
+        }
+
+        val showPanelSettings = (enabled && quickControlsEnabled) || standaloneEnabled
+        if (showPanelSettings) {
+            Gap(14.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(strings.widgetPanelScaleLabel, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = "${(panelScale * 100).toInt()}%",
+                    color = TextSecondary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            Slider(
+                value = panelScale,
+                onValueChange = onPanelScaleChange,
+                valueRange = com.bydmate.app.ui.widget.WidgetPreferences.PANEL_SCALE_MIN..
+                    com.bydmate.app.ui.widget.WidgetPreferences.PANEL_SCALE_MAX,
+                colors = SliderDefaults.colors(
+                    thumbColor = AccentBlue,
+                    activeTrackColor = AccentBlue,
+                ),
+            )
+            Gap(8.dp)
+            Text(strings.widgetGridLabel, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Gap(6.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(2, 3, 4).forEach { columns ->
+                    val selected = gridColumns == columns
+                    Button(
+                        onClick = { onGridColumnsChange(columns) },
+                        modifier = Modifier.weight(1f).height(36.dp),
+                        contentPadding = PaddingValues(0.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (selected) AccentBlue else CardSurfaceElevated,
+                            contentColor = if (selected) NavyDark else TextPrimary,
+                        ),
+                    ) {
+                        Text("$columns", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Gap(12.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(strings.widgetButtonSizeLabel, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = "${(buttonScale * 100).toInt()}%",
+                    color = TextSecondary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            Slider(
+                value = buttonScale,
+                onValueChange = onButtonScaleChange,
+                valueRange = com.bydmate.app.ui.widget.WidgetPreferences.PANEL_BUTTON_SCALE_MIN..
+                    com.bydmate.app.ui.widget.WidgetPreferences.PANEL_BUTTON_SCALE_MAX,
+                colors = SliderDefaults.colors(
+                    thumbColor = AccentGreen,
+                    activeTrackColor = AccentGreen,
+                ),
+            )
+            Gap(8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(strings.widgetIconSizeLabel, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = "${(iconScale * 100).toInt()}%",
+                    color = TextSecondary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            Slider(
+                value = iconScale,
+                onValueChange = onIconScaleChange,
+                valueRange = com.bydmate.app.ui.widget.WidgetPreferences.PANEL_ICON_SCALE_MIN..
+                    com.bydmate.app.ui.widget.WidgetPreferences.PANEL_ICON_SCALE_MAX,
+                colors = SliderDefaults.colors(
+                    thumbColor = AccentBlue,
+                    activeTrackColor = AccentBlue,
+                ),
+            )
+            Gap(8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(strings.widgetAutoHideLabel, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(strings.widgetAutoHideHint, color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp)
+                }
+                Switch(
+                    checked = autoHideEnabled,
+                    onCheckedChange = onAutoHideEnabledChange,
+                    colors = bydSwitchColors(),
+                )
+            }
+            if (autoHideEnabled) {
+                Gap(8.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(strings.widgetAutoHideDelayLabel, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = "$autoHideSeconds ${strings.widgetSecondsUnit}",
+                        color = TextSecondary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Slider(
+                    value = autoHideSeconds.toFloat(),
+                    onValueChange = { onAutoHideSecondsChange(it.toInt()) },
+                    valueRange = com.bydmate.app.ui.widget.WidgetPreferences.PANEL_AUTO_HIDE_SECONDS_MIN.toFloat()..
+                        com.bydmate.app.ui.widget.WidgetPreferences.PANEL_AUTO_HIDE_SECONDS_MAX.toFloat(),
+                    steps = com.bydmate.app.ui.widget.WidgetPreferences.PANEL_AUTO_HIDE_SECONDS_MAX -
+                        com.bydmate.app.ui.widget.WidgetPreferences.PANEL_AUTO_HIDE_SECONDS_MIN - 1,
+                    colors = SliderDefaults.colors(
+                        thumbColor = AccentBlue,
+                        activeTrackColor = AccentBlue,
+                    ),
+                )
+            }
+
+            Gap(14.dp)
+            Text(strings.widgetControlsTitle, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(strings.widgetControlsHint, color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp)
+            Gap(6.dp)
+            val orderedControls = controls + WidgetQuickControl.values().filter { it !in controls }
+            orderedControls.forEach { control ->
+                val selected = control in controls
+                val selectedIndex = controls.indexOf(control)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable {
+                                if (selected) {
+                                    onControlsChange(controls.filterNot { it == control })
+                                } else {
+                                    onControlsChange(controls + control)
+                                }
+                            }
+                            .padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .background(
+                                    if (selected) AccentGreen else CardSurfaceElevated,
+                                    RoundedCornerShape(5.dp),
+                                )
+                                .border(1.dp, if (selected) AccentGreen else CardBorder, RoundedCornerShape(5.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) Text("✓", color = NavyDark, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        val previewState = if (control == WidgetQuickControl.BRIGHTNESS) true else selected
+                        Image(
+                            painter = painterResource(id = control.iconRes(previewState)),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .alpha(if (selected) 1f else 0.55f),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = control.label(),
+                            color = if (selected) TextPrimary else TextMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                    if (selected) {
+                        ReorderChip(
+                            label = "↑",
+                            enabled = selectedIndex > 0,
+                            onClick = {
+                                val next = controls.toMutableList()
+                                val i = selectedIndex
+                                if (i > 0) {
+                                    val previous = next[i - 1]
+                                    next[i - 1] = next[i]
+                                    next[i] = previous
+                                    onControlsChange(next)
+                                }
+                            },
+                        )
+                        ReorderChip(
+                            label = "↓",
+                            enabled = selectedIndex in 0 until controls.lastIndex,
+                            onClick = {
+                                val next = controls.toMutableList()
+                                val i = selectedIndex
+                                if (i in 0 until next.lastIndex) {
+                                    val following = next[i + 1]
+                                    next[i + 1] = next[i]
+                                    next[i] = following
+                                    onControlsChange(next)
+                                }
+                            },
+                        )
+                    } else {
+                        Spacer(Modifier.width(32.dp))
+                        Spacer(Modifier.width(32.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReorderChip(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .background(
+                if (enabled) CardSurfaceElevated else CardSurface,
+                RoundedCornerShape(6.dp),
+            )
+            .border(1.dp, CardBorder, RoundedCornerShape(6.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (enabled) TextPrimary else TextMuted.copy(alpha = 0.4f),
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+        )
     }
 }
 
@@ -1472,7 +1785,7 @@ private fun DirectAutoserviceDiagnosticsCard(
         )
         DirectControlRow(
             title = "Сервис дворников (передние)",
-            hint = "Кандидат из прошивки: 1023/1330642972, read-back 1196425244. На машине ещё не проверен; 0/1 предполагаются.",
+            hint = "1023/1330642972, read-back 1196425244. На way 23.12 включение проверено (1 — сервис); выключение — 2 (CLOSE). Значение 0 Binder отклоняет. На DLINK5 ещё не проверено.",
             actions = listOf("ВЫКЛ" to AutoserviceActuation.WIPER_SERVICE_OFF, "ВКЛ" to AutoserviceActuation.WIPER_SERVICE_ON),
             running = running,
             onAction = onAction,
@@ -1886,6 +2199,18 @@ private data class GatewayStrings(
     val widgetScaleLabel: String,
     val widgetQuickControlsToggle: String,
     val widgetQuickControlsHint: String,
+    val widgetStandaloneToggle: String,
+    val widgetStandaloneHint: String,
+    val widgetPanelScaleLabel: String,
+    val widgetGridLabel: String,
+    val widgetButtonSizeLabel: String,
+    val widgetIconSizeLabel: String,
+    val widgetAutoHideLabel: String,
+    val widgetAutoHideHint: String,
+    val widgetAutoHideDelayLabel: String,
+    val widgetSecondsUnit: String,
+    val widgetControlsTitle: String,
+    val widgetControlsHint: String,
 )
 
 private fun gatewayStrings(language: String): GatewayStrings =
@@ -2008,7 +2333,19 @@ private fun gatewayStrings(language: String): GatewayStrings =
             widgetNeedsPermission = "Нет разрешения на показ поверх окон. Подключите ADB в «Расширенных функциях» и включите виджет ещё раз.",
             widgetScaleLabel = "Размер виджета",
             widgetQuickControlsToggle = "Быстрые настройки",
-            widgetQuickControlsHint = "По касанию виджета открывает подогрев водителя и пассажира (2), плафоны освещения салона и ДХО.",
+            widgetQuickControlsHint = "По касанию виджета открывает широкую панель с 10 иконками: подогрев и обдув водителя, подогрев и обдув пассажира, заднее стекло, рециркуляция, авто-обдув, сервис дворников, ДХО, яркость день/ночь. Двумя пальцами по виджету: ↔ скорость вентилятора, ↕ температура.",
+            widgetStandaloneToggle = "Отдельная панель на рабочем столе",
+            widgetStandaloneHint = "Самостоятельная большая панель «Климат и функции» поверх рабочего стола, без нажатия на компактный виджет. Перетаскивается за заголовок.",
+            widgetPanelScaleLabel = "Размер панели «Быстрые настройки»",
+            widgetGridLabel = "Сетка кнопок",
+            widgetButtonSizeLabel = "Размер кнопок",
+            widgetIconSizeLabel = "Размер иконок",
+            widgetAutoHideLabel = "Автоскрытие панели",
+            widgetAutoHideHint = "Автоматически закрывать всплывающую панель после последнего нажатия",
+            widgetAutoHideDelayLabel = "Таймаут скрытия",
+            widgetSecondsUnit = "с",
+            widgetControlsTitle = "Кнопки и порядок",
+            widgetControlsHint = "Отметьте плитки, которые нужны в панели, и меняйте их порядок стрелками ↑ ↓.",
         )
         SettingsRepository.LANGUAGE_EN -> GatewayStrings(
             bridge = "VoltFlow telemetry bridge",
@@ -2128,7 +2465,19 @@ private fun gatewayStrings(language: String): GatewayStrings =
             widgetNeedsPermission = "No permission to draw over other apps. Connect ADB under Advanced features, then turn the widget on again.",
             widgetScaleLabel = "Widget size",
             widgetQuickControlsToggle = "Quick controls",
-            widgetQuickControlsHint = "Tapping the widget opens driver and passenger seat heat (level 2), interior lights and DRL controls.",
+            widgetQuickControlsHint = "Tapping the widget opens the wide 10-icon panel: separate driver/passenger seat heat and seat ventilation, rear glass, recirculation, auto fan, wiper service, DRL, day/night brightness. Two-finger swipe on the widget: ↔ fan speed, ↕ temperature.",
+            widgetStandaloneToggle = "Standalone home-screen panel",
+            widgetStandaloneHint = "Large always-visible «Climate & functions» panel over the home screen — no tap on the compact widget needed. Drag by its header.",
+            widgetPanelScaleLabel = "Quick panel size",
+            widgetGridLabel = "Button grid",
+            widgetButtonSizeLabel = "Button size",
+            widgetIconSizeLabel = "Icon size",
+            widgetAutoHideLabel = "Panel auto-hide",
+            widgetAutoHideHint = "Automatically close the popup panel after the last press",
+            widgetAutoHideDelayLabel = "Hide timeout",
+            widgetSecondsUnit = "s",
+            widgetControlsTitle = "Buttons and order",
+            widgetControlsHint = "Select the tiles shown in the panel and reorder them with ↑ ↓.",
         )
         else -> GatewayStrings(
             bridge = "Мост тэлеметрыі VoltFlow",
@@ -2248,7 +2597,19 @@ private fun gatewayStrings(language: String): GatewayStrings =
             widgetNeedsPermission = "Няма дазволу паказваць паверх вокнаў. Падключыце ADB у «Пашыраных функцыях» і ўключыце віджэт яшчэ раз.",
             widgetScaleLabel = "Памер віджэта",
             widgetQuickControlsToggle = "Хуткія налады",
-            widgetQuickControlsHint = "Націск на віджэт адкрывае падагрэў кіроўцы і пасажыра (2), плафоны асвятлення салона і ДХО.",
+            widgetQuickControlsHint = "Націск на віджэт адкрывае шырокую панэль з 10 іконкамі: асобны падагрэў і абдзіманне кіроўцы, падагрэў і абдзіманне пасажыра, задняе шкло, рэцыркуляцыя, аўта-абдзіманне, сервіс дворнікаў, ДХО, яркасць дзень/ноч. Двума пальцамі: ↔ хуткасць вентылятара, ↕ тэмпература.",
+            widgetStandaloneToggle = "Асобная панэль на працоўным стале",
+            widgetStandaloneHint = "Самастойная вялікая панэль «Клімат і функцыі» паверх працоўнага стала, без націску на кампактны віджэт. Перацягваецца за загаловак.",
+            widgetPanelScaleLabel = "Памер панэлі «Хуткія налады»",
+            widgetGridLabel = "Сетка кнопак",
+            widgetButtonSizeLabel = "Памер кнопак",
+            widgetIconSizeLabel = "Памер іконак",
+            widgetAutoHideLabel = "Аўтасхаванне панэлі",
+            widgetAutoHideHint = "Аўтаматычна зачыняць усплывальную панэль пасля апошняга націску",
+            widgetAutoHideDelayLabel = "Таймаўт схавання",
+            widgetSecondsUnit = "с",
+            widgetControlsTitle = "Кнопкі і парадак",
+            widgetControlsHint = "Адзначце пліткі для панэлі і мяняйце іх парадак стрэлкамі ↑ ↓.",
         )
     }
 

@@ -16,6 +16,57 @@ di+ `/api/sendCmd` phrases. Read-side fids live in
 service call autoservice 6 i32 <dev> i32 <SET-fid> i32 <value>   # setInt
 ```
 
+## Widget quick panel and gestures
+
+The wide quick panel (`WidgetQuickControlsView`) uses only the fixed
+[`AutoserviceActuation`](../app/src/main/kotlin/com/bydmate/app/data/autoservice/AdbOnDeviceClient.kt)
+enum entries below:
+
+- **Подогрев водителя** — `1023/1125122068` level 2 / off, read-back `1335885835`
+  (verified on `way`). Independent tile.
+- **Подогрев пассажира** — `1023/1125122076` level 2 / off, read-back `1335885843`
+  (verified on `way`). Independent tile; driver and passenger heat are controlled separately.
+- **Обдув водителя** — `1023/1125122064` level 2 / off, read-back `1335885832`.
+  Independent tile; `way` has no ventilated seats (`0xFFFF`), owner confirmed ventilation
+  works on a fitted car 2026-12-23.
+- **Обдув пассажира** — `1023/1125122072` level 2 / off, read-back `1335885840`.
+  Independent tile; same confirmation.
+- **Заднее стекло** — `1000/501219357` 0/1, no read-back (optimistic state).
+- **Рециркуляция** — `1000/501219355` 0 fresh / 1 recirculated, read-back `1077936148`.
+- **Авто-обдув** — `1000/501219352` 0 AUTO / 1 manual (visual acceptance on `way`), read-back
+  `1077936146`.
+- **Сервис дворников** — `1023/1330642972` 1 open/service / 2 close, read-back `1196425244`.
+- **ДХО** — `1004/1125122118` 1 on / 2 off, read-back `985661476` (`1004`); restored
+  after the v0.7 icon-panel rewrite. Movement guard: stationary/P only, like remote `drl`.
+- **Яркость день / ночь** — not an autoservice fid. The quick panel calls the on-device ADB
+  shell with fixed commands: `settings put system screen_brightness_mode 0` and
+  `settings put system screen_brightness 200` (day) or `30` (night). Reading uses
+  `settings get system screen_brightness`; ≥100 is treated as day.
+
+Two-finger swipes on the compact widget are local steps over the same verified climate fids:
+left/right changes fan speed (`501219340`, values 0–7, read `1077936156`), up/down changes
+driver temperature (`501219368`, values 17–33 °C, read `1077936168`). Every step re-reads the
+current value first and clamps to the verified range.
+
+The popup panel auto-hide can be toggled on/off in Settings (`widget_panel_auto_hide_enabled`,
+default **on**); the timeout (`widget_panel_auto_hide_seconds`, 2–30 s, default **4 s**) is
+reset on every tile press. The standalone home-screen panel is never auto-hidden. Tile icons
+have their own scale (`widget_panel_icon_scale`, 40–150%, default **100%**), multiplied with
+the button scale and the panel scale. Tiles are icon-only; labels are used only in the
+Settings composition list and accessibility descriptions.
+
+Quick-control auto-off timers (`WidgetAutoOffTimers`):
+
+- Driver seat heat and passenger seat heat: **15 min** each, independently.
+- Rear window defrost: **10 min**.
+- Cabin recirculation when switched to internal: **3 min**; expiry switches to fresh air.
+- Seat ventilation, auto climate, wiper service and brightness have no timer.
+- A timer starts only after a successful ON command, is cancelled by a successful manual OFF,
+  and persists its wall-clock deadline in `bydmate_widget.xml` (`widget_timer_deadline_<control>`)
+  so an app process restart restores or immediately fires overdue timers. Expiry executes the
+  normal OFF command (up to 3 attempts 15 s apart), emits the off state to the open panel,
+  beeps and shows a toast.
+
 ## Быстрый запуск с Mac: передние подогревы
 
 Это **прямые команды в автомобиль**: выполняйте их только на стоящей машине,
@@ -168,8 +219,8 @@ range checks and constants. Every row still needs an on-car write test.
 |---|---|---|---|---|---|---|
 | Settings | AC "auto air" preset | 1023 | `1311768588` | 1–3 | — | — |
 | Settings | AC auto fan preset | 1023 | `1311768592` | 1–3 | — | — |
-| Seats | Driver seat ventilation | 1023 | `1125122064` (`0x43100010`, from `<clinit>`: non-Toyota) | 1 off · 2 · 3 (assumed = seat heat) | `1335885832` | `0xFFFF` on `way` (not fitted); 2026-11-16 write 1 → `00000001` |
-| Seats | Passenger seat ventilation | 1023 | `1125122072` (`0x43100018`) | same | `1335885840` | same; write 1 → `00000001` |
+| Seats | Driver seat ventilation | 1023 | `1125122064` (`0x43100010`, from `<clinit>`: non-Toyota) | 1 off · 2 · 3 (confirmed working 2026-12-23) | `1335885832` | `0xFFFF` on `way` (not fitted); owner confirmed ventilation works on a fitted car |
+| Seats | Passenger seat ventilation | 1023 | `1125122072` (`0x43100018`) | same | `1335885840` | same; owner confirmed ventilation works on a fitted car |
 | Body | Sunroof | 1001 | `1330642976` | 0 or 21–100 %, 252–255 special | `FidRegistry` sunroof | — |
 | Body | Sunshade | 1001 | `1330642984` | 0–100 %, 254/255 special | `FidRegistry` sunshade | — |
 | Body | Sunroof + sunshade stop | 1001 | both above | wrapper `setMoonRoofAndSunshadeStop()` | — | — |
@@ -211,7 +262,7 @@ listed here.
 | Seats | Driver-seat auto-return | 1023 | `1312817209` | 0 / 1 | First read `1228931088`; configuration only. |
 | Seats | Steering-position auto-return | 1023 | `1312817211` | 0 / 1 | First read `1228931106`; configuration only. |
 | Wipers | Automatic rain wiper | 1023 | `503316540` | 0–2 | First read `321912862`; no remote control, only a persistent preference. |
-| Wipers | Front wiper service/overhaul (DLINK5 test APK) | 1023 | `1330642972` (`0x4f50001c`) | 0 / 1 (assumed) | From `BYDAutoSettingDevice.setWindscreenWiperOverhaulState`; read-back `1196425244` (`0x4750001c`), feature flag `-951058404` (`0xc750001c`). **Not yet tested on a car.** Exposed only in «Проверка команд», both individual and combined with front defrost. |
+| Wipers | Front wiper service/overhaul (DLINK5 test APK) | 1023 | `1330642972` (`0x4f50001c`) | 1 open/service · 2 close | From `BYDAutoSettingDevice.setWindscreenWiperOverhaulState`; read-back `1196425244` (`0x4750001c`), feature flag `-951058404` (`0xc750001c`). Firmware accepts only 1/2 (`WINDSCREEN_WIPER_OVERHAUL_OPEN=1`, `CLOSE=2`). **Tested on `way` 2026-12-23 (P):** `WIPER_SERVICE_ON` write 1 → read-back 1, physically confirmed working; write 0 for off rejected with `Parcel(ffffd8e2)` (-10014), so `WIPER_SERVICE_OFF` now uses 2 from the framework (on-car off direction still to confirm). **Not yet tested on DLINK5.** Exposed only in «Проверка команд», both individual and combined with front defrost. |
 | Lights | Headlamp height | 1023 | `1125122084` | 0–11 | First read `794524`; local adjustment only — never permit while driving. |
 | Air quality | PM2.5 system power | 1023 | `1330642964` | 0 / 1 | First read `1331691528`; the prior probe reported this feature absent. |
 | Air quality | PM2.5 mode | 1023 | `1330642962` | 0–3 | The framework reads legacy `42448`; establish a valid read-back path first. |

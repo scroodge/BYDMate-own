@@ -81,6 +81,111 @@ enum class AutoserviceActuation(
         readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_FRONT_DEFROST_STATE),
         expectedReadBack = 1,
     ),
+    // Fan speed 0..7 (verified on car `way` 2026-11-06: read-back 3→4). Used by the
+    // compact widget's two-finger horizontal swipe; values are enumerated so callers
+    // still cannot submit an arbitrary fid/value pair.
+    AC_FAN_0(
+        dev = 1000, setFid = 501219340, value = 0,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_WIND_LEVEL), expectedReadBack = 0,
+    ),
+    AC_FAN_1(
+        dev = 1000, setFid = 501219340, value = 1,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_WIND_LEVEL), expectedReadBack = 1,
+    ),
+    AC_FAN_2(
+        dev = 1000, setFid = 501219340, value = 2,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_WIND_LEVEL), expectedReadBack = 2,
+    ),
+    AC_FAN_3(
+        dev = 1000, setFid = 501219340, value = 3,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_WIND_LEVEL), expectedReadBack = 3,
+    ),
+    AC_FAN_4(
+        dev = 1000, setFid = 501219340, value = 4,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_WIND_LEVEL), expectedReadBack = 4,
+    ),
+    AC_FAN_5(
+        dev = 1000, setFid = 501219340, value = 5,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_WIND_LEVEL), expectedReadBack = 5,
+    ),
+    AC_FAN_6(
+        dev = 1000, setFid = 501219340, value = 6,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_WIND_LEVEL), expectedReadBack = 6,
+    ),
+    AC_FAN_7(
+        dev = 1000, setFid = 501219340, value = 7,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_WIND_LEVEL), expectedReadBack = 7,
+    ),
+    // Driver climate temperature 17..33 °C (verified on car `way` 2026-11-06: 24→22→24).
+    // Used by the compact widget's two-finger vertical swipe.
+    AC_TEMP_17(
+        dev = 1000, setFid = 501219368, value = 17,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 17,
+    ),
+    AC_TEMP_18(
+        dev = 1000, setFid = 501219368, value = 18,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 18,
+    ),
+    AC_TEMP_19(
+        dev = 1000, setFid = 501219368, value = 19,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 19,
+    ),
+    AC_TEMP_20(
+        dev = 1000, setFid = 501219368, value = 20,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 20,
+    ),
+    AC_TEMP_21(
+        dev = 1000, setFid = 501219368, value = 21,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 21,
+    ),
+    AC_TEMP_22(
+        dev = 1000, setFid = 501219368, value = 22,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 22,
+    ),
+    AC_TEMP_23(
+        dev = 1000, setFid = 501219368, value = 23,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 23,
+    ),
+    AC_TEMP_24(
+        dev = 1000, setFid = 501219368, value = 24,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 24,
+    ),
+    AC_TEMP_25(
+        dev = 1000, setFid = 501219368, value = 25,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 25,
+    ),
+    AC_TEMP_26(
+        dev = 1000, setFid = 501219368, value = 26,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 26,
+    ),
+    AC_TEMP_27(
+        dev = 1000, setFid = 501219368, value = 27,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 27,
+    ),
+    AC_TEMP_28(
+        dev = 1000, setFid = 501219368, value = 28,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 28,
+    ),
+    AC_TEMP_29(
+        dev = 1000, setFid = 501219368, value = 29,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 29,
+    ),
+    AC_TEMP_30(
+        dev = 1000, setFid = 501219368, value = 30,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 30,
+    ),
+    AC_TEMP_31(
+        dev = 1000, setFid = 501219368, value = 31,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 31,
+    ),
+    AC_TEMP_32(
+        dev = 1000, setFid = 501219368, value = 32,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 32,
+    ),
+    AC_TEMP_33(
+        dev = 1000, setFid = 501219368, value = 33,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1000, FidRegistry.FID_AC_TEMP_MAIN), expectedReadBack = 33,
+    ),
     DRIVER_SEAT_HEAT_OFF(
         dev = 1023, setFid = 1125122068, value = 1,
         readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1023, 1335885835), expectedReadBack = 1,
@@ -106,16 +211,14 @@ enum class AutoserviceActuation(
         readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1023, 1335885843), expectedReadBack = 3,
     ),
     /*
-     * Seat ventilation, on-car test only (`way` reads 0xFFFF: not fitted; not a cloud command).
+     * Seat ventilation, both front seats (separate widget tiles: driver + passenger).
+     * `way` reads 0xFFFF (not fitted), but the owner confirmed 2026-12-23 that ventilation
+     * works with these fields for each front seat on a ventilated car.
      *
      * SET_*: the real writers from the car's framework.jar `BYDAutoFeatureIds.<clinit>`:
      * `SET_DRIVER_SEAT_VENTILATING_STATE_SET = isCanFD ? 0x43100010 : isToyota ? 0x23200010 : 0x43100010`,
      * passenger 0x43100018 — the same block as the verified seat-heat writers (0x43100014 /
-     * 0x4310001c). Values assumed to follow seat heat: 1 off · 2 level 1 · 3 level 2.
-     *
-     * SHEET_*: the owner's test sheet verbatim. It writes the ventilation *read* fids
-     * 1335885832 / 1335885840; on `way` a read fid always refused writes with -10011. Kept so
-     * one test run shows which form that car accepts.
+     * 0x4310001c). Values follow seat heat: 1 off · 2 level 1 · 3 level 2, confirmed working.
      */
     DRIVER_SEAT_VENT_SET_OFF(
         dev = 1023, setFid = 1125122064, value = 1,
@@ -141,6 +244,11 @@ enum class AutoserviceActuation(
         dev = 1023, setFid = 1125122072, value = 3,
         readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1023, 1335885840), expectedReadBack = 3,
     ),
+    /*
+     * SHEET_*: the owner's test sheet verbatim. It writes the ventilation *read* fids
+     * 1335885832 / 1335885840; on `way` a read fid always refused writes with -10011.
+     * Kept so a test run shows which form a car accepts.
+     */
     DRIVER_SEAT_VENT_SHEET_OFF(
         dev = 1023, setFid = 1335885832, value = 1,
         readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1023, 1335885832), expectedReadBack = 1,
@@ -172,17 +280,21 @@ enum class AutoserviceActuation(
     /** Verified on car `way` 2026-11-14: 2 turns interior lights (dome/plafonds) on, 1 off; no read-back. */
     INTERIOR_LIGHT_ON(dev = 1023, setFid = 1330643002, value = 2),
     /*
-     * Front wiper overhaul/service position, firmware candidate from
+     * Front wiper overhaul/service position from
      * `BYDAutoSettingDevice.setWindscreenWiperOverhaulState(area, state)`:
      * SET_FRONT_WINDSCREEN_WIPER_OVERHAUL_STATE_SET = 0x4f50001c (1330642972),
      * SET_FRONT_WINDSCREEN_WIPER_OVERHAUL_STATE = 0x4750001c (1196425244).
-     * Not yet tested on any car; 1/0 as on/off is assumed until read-back + visual check.
+     * The firmware accepts only 1 and 2 (WINDSCREEN_WIPER_OVERHAUL_OPEN = 1,
+     * WINDSCREEN_WIPER_OVERHAUL_CLOSE = 2). On car `way` 2026-12-23 OPEN=1 was
+     * accepted, read back 1 and confirmed physically; 0 was rejected (-10014).
+     * CLOSE=2 is from the framework, pending on-car confirmation of the off direction.
      */
     WIPER_SERVICE_OFF(
-        dev = 1023, setFid = 1330642972, value = 0,
+        dev = 1023, setFid = 1330642972, value = 2,
         readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1023, FidRegistry.FID_WIPER_SERVICE_STATE),
-        expectedReadBack = 0,
+        expectedReadBack = 2,
     ),
+    /** Verified on car `way` 2026-12-23 (read-back 1, confirmed physically); not yet tested on DLINK5. */
     WIPER_SERVICE_ON(
         dev = 1023, setFid = 1330642972, value = 1,
         readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1023, FidRegistry.FID_WIPER_SERVICE_STATE),
@@ -241,6 +353,18 @@ interface AdbOnDeviceClient {
      * path exists here; this is intentionally separate from the read-only [exec] boundary.
      */
     suspend fun executeAutoserviceActuation(action: AutoserviceActuation): AutoserviceActuationResult? = null
+    /**
+     * Reads the head-unit `screen_brightness` setting (0..255) via the app's ADB shell.
+     * Only the fixed brightness day/night toggle below writes this setting; no caller input
+     * reaches the shell command.
+     */
+    suspend fun readScreenBrightness(): Int? = null
+    /**
+     * Sets the head-unit brightness to one of two fixed levels: DAY or NIGHT. The app already
+     * uses shell UID for overlay permission and the command daemon; this is the single local
+     * display setting written through it.
+     */
+    suspend fun setScreenBrightness(day: Boolean): Boolean = false
     /**
      * Grants PACKAGE_USAGE_STATS appop to our own package via shell uid. The
      * only non-autoservice write we permit through this client — needed so
@@ -437,6 +561,30 @@ class AdbOnDeviceClientImpl @Inject constructor(
         } catch (e: Exception) {
             Log.w(TAG, "AUTOSERVICE_DIAG action=$action failed=${e.javaClass.simpleName}:${e.message}", e)
             null
+        }
+    }
+
+    override suspend fun readScreenBrightness(): Int? = withContext(Dispatchers.IO) {
+        val p = protocol ?: return@withContext null
+        try {
+            p.exec("settings get system screen_brightness")?.trim()?.toIntOrNull()
+        } catch (e: Exception) {
+            Log.w(TAG, "readScreenBrightness failed: ${e.message}")
+            null
+        }
+    }
+
+    override suspend fun setScreenBrightness(day: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val p = protocol ?: return@withContext false
+        val target = if (day) DAY_SCREEN_BRIGHTNESS else NIGHT_SCREEN_BRIGHTNESS
+        try {
+            // Manual mode first so automatic brightness does not immediately override the value.
+            p.exec("settings put system screen_brightness_mode 0")
+            p.exec("settings put system screen_brightness $target") ?: return@withContext false
+            p.exec("settings get system screen_brightness")?.trim()?.toIntOrNull() == target
+        } catch (e: Exception) {
+            Log.w(TAG, "setScreenBrightness failed: ${e.message}")
+            false
         }
     }
 
@@ -650,5 +798,9 @@ class AdbOnDeviceClientImpl @Inject constructor(
                 "echo $COMMAND_DAEMON_CONTROL_OK"
         private const val ENABLE_COMMAND_DAEMON_CMD =
             "rm -f $COMMAND_DAEMON_SENTINEL; echo $COMMAND_DAEMON_CONTROL_OK"
+
+        // Fixed head-unit brightness levels (0..255) for the quick-panel Day/Night tile.
+        private const val DAY_SCREEN_BRIGHTNESS = 200
+        private const val NIGHT_SCREEN_BRIGHTNESS = 30
     }
 }

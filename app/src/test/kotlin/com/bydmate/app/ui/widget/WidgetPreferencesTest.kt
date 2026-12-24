@@ -106,6 +106,188 @@ class WidgetPreferencesTest {
         assertFalse(prefs.isHiddenUntilAppLaunch())
     }
 
+    // --- Quick panel configuration (v0.7) ---
+
+    @Test fun `panel scale defaults to 1 and clamps to range`() {
+        assertEquals(1.0f, prefs.getPanelScale(), 0.001f)
+        prefs.setPanelScale(9f)
+        assertEquals(com.bydmate.app.ui.widget.WidgetPreferences.PANEL_SCALE_MAX, prefs.getPanelScale(), 0.001f)
+        prefs.setPanelScale(0.1f)
+        assertEquals(com.bydmate.app.ui.widget.WidgetPreferences.PANEL_SCALE_MIN, prefs.getPanelScale(), 0.001f)
+    }
+
+    @Test fun `panel grid columns default to 4 and clamp to 2 through 4`() {
+        assertEquals(4, prefs.getPanelGridColumns())
+        prefs.setPanelGridColumns(1)
+        assertEquals(2, prefs.getPanelGridColumns())
+        prefs.setPanelGridColumns(9)
+        assertEquals(4, prefs.getPanelGridColumns())
+        prefs.setPanelGridColumns(3)
+        assertEquals(3, prefs.getPanelGridColumns())
+    }
+
+    @Test fun `panel button scale clamps to range`() {
+        assertEquals(1.0f, prefs.getPanelButtonScale(), 0.001f)
+        prefs.setPanelButtonScale(5f)
+        assertEquals(com.bydmate.app.ui.widget.WidgetPreferences.PANEL_BUTTON_SCALE_MAX, prefs.getPanelButtonScale(), 0.001f)
+        prefs.setPanelButtonScale(0.1f)
+        assertEquals(com.bydmate.app.ui.widget.WidgetPreferences.PANEL_BUTTON_SCALE_MIN, prefs.getPanelButtonScale(), 0.001f)
+    }
+
+    @Test fun `panel icon scale defaults to 1 and clamps to 40 through 150 percent`() {
+        assertEquals(1.0f, prefs.getPanelIconScale(), 0.001f)
+        prefs.setPanelIconScale(0.1f)
+        assertEquals(
+            com.bydmate.app.ui.widget.WidgetPreferences.PANEL_ICON_SCALE_MIN,
+            prefs.getPanelIconScale(),
+            0.001f,
+        )
+        prefs.setPanelIconScale(5f)
+        assertEquals(
+            com.bydmate.app.ui.widget.WidgetPreferences.PANEL_ICON_SCALE_MAX,
+            prefs.getPanelIconScale(),
+            0.001f,
+        )
+        prefs.setPanelIconScale(0.6f)
+        assertEquals(0.6f, prefs.getPanelConfig().iconScale, 0.001f)
+    }
+
+    @Test fun `timer deadlines persist per control and are cleared`() {
+        val prefs = com.bydmate.app.ui.widget.WidgetPreferences(fakeSharedPrefs(store))
+        assertTrue(prefs.timerDeadlines().isEmpty())
+        prefs.setTimerDeadline(WidgetQuickControl.DRIVER_SEAT_HEAT, 1_000_000L)
+        prefs.setTimerDeadline(WidgetQuickControl.RECIRCULATION, 2_000_000L)
+        assertEquals(1_000_000L, prefs.getTimerDeadline(WidgetQuickControl.DRIVER_SEAT_HEAT))
+        assertEquals(
+            mapOf(
+                WidgetQuickControl.DRIVER_SEAT_HEAT to 1_000_000L,
+                WidgetQuickControl.RECIRCULATION to 2_000_000L,
+            ),
+            prefs.timerDeadlines(),
+        )
+        prefs.clearTimerDeadline(WidgetQuickControl.DRIVER_SEAT_HEAT)
+        assertEquals(0L, prefs.getTimerDeadline(WidgetQuickControl.DRIVER_SEAT_HEAT))
+        assertEquals(
+            mapOf(WidgetQuickControl.RECIRCULATION to 2_000_000L),
+            prefs.timerDeadlines(),
+        )
+    }
+
+    @Test fun `panel auto-hide is enabled by default and persists when toggled`() {
+        assertTrue(prefs.isPanelAutoHideEnabled())
+        prefs.setPanelAutoHideEnabled(false)
+        assertFalse(prefs.isPanelAutoHideEnabled())
+        assertFalse(prefs.getPanelConfig().autoHideEnabled)
+        prefs.setPanelAutoHideEnabled(true)
+        assertTrue(prefs.isPanelAutoHideEnabled())
+        assertTrue(prefs.getPanelConfig().autoHideEnabled)
+    }
+
+    @Test fun `panel auto-hide defaults to 4 seconds and clamps`() {
+        assertEquals(4, prefs.getPanelAutoHideSeconds())
+        prefs.setPanelAutoHideSeconds(1)
+        assertEquals(2, prefs.getPanelAutoHideSeconds())
+        prefs.setPanelAutoHideSeconds(99)
+        assertEquals(30, prefs.getPanelAutoHideSeconds())
+    }
+
+    @Test fun `panel controls default to all 10 in declared order`() {
+        assertEquals(WidgetQuickControl.defaultOrder, prefs.getPanelControls())
+        assertEquals(10, prefs.getPanelControls().size)
+        assertEquals(
+            listOf(
+                WidgetQuickControl.DRIVER_SEAT_HEAT,
+                WidgetQuickControl.PASSENGER_SEAT_HEAT,
+                WidgetQuickControl.DRIVER_SEAT_VENT,
+                WidgetQuickControl.PASSENGER_SEAT_VENT,
+                WidgetQuickControl.REAR_DEFROST,
+                WidgetQuickControl.RECIRCULATION,
+                WidgetQuickControl.AUTO_CLIMATE,
+                WidgetQuickControl.WIPER_SERVICE,
+                WidgetQuickControl.DRL,
+                WidgetQuickControl.BRIGHTNESS,
+            ),
+            prefs.getPanelControls(),
+        )
+    }
+
+    @Test fun `legacy custom order without DRL gets DRL added once before brightness`() {
+        store["widget_panel_controls"] = "DRIVER_SEAT_HEAT,REAR_DEFROST,BRIGHTNESS"
+        assertEquals(
+            listOf(
+                WidgetQuickControl.DRIVER_SEAT_HEAT,
+                WidgetQuickControl.REAR_DEFROST,
+                WidgetQuickControl.DRL,
+                WidgetQuickControl.BRIGHTNESS,
+            ),
+            prefs.getPanelControls(),
+        )
+        // User can remove DRL afterwards and it must not be re-added.
+        prefs.setPanelControls(listOf(WidgetQuickControl.DRIVER_SEAT_HEAT, WidgetQuickControl.BRIGHTNESS))
+        assertEquals(
+            listOf(WidgetQuickControl.DRIVER_SEAT_HEAT, WidgetQuickControl.BRIGHTNESS),
+            prefs.getPanelControls(),
+        )
+    }
+
+    @Test fun `panel controls persist custom order selection and empty list`() {
+        val custom = listOf(
+            WidgetQuickControl.BRIGHTNESS,
+            WidgetQuickControl.DRIVER_SEAT_HEAT,
+            WidgetQuickControl.PASSENGER_SEAT_HEAT,
+            WidgetQuickControl.DRIVER_SEAT_VENT,
+            WidgetQuickControl.PASSENGER_SEAT_VENT,
+            WidgetQuickControl.WIPER_SERVICE,
+        )
+        prefs.setPanelControls(custom)
+        assertEquals(custom, prefs.getPanelControls())
+
+        prefs.setPanelControls(emptyList())
+        assertEquals(emptyList<WidgetQuickControl>(), prefs.getPanelControls())
+    }
+
+    @Test fun `parsePanelControls drops unknown ids and duplicates`() {
+        val raw = "DRIVER_SEAT_HEAT,UNKNOWN,BRIGHTNESS,DRIVER_SEAT_HEAT,REAR_DEFROST"
+        assertEquals(
+            listOf(
+                WidgetQuickControl.DRIVER_SEAT_HEAT,
+                WidgetQuickControl.BRIGHTNESS,
+                WidgetQuickControl.REAR_DEFROST,
+            ),
+            WidgetPreferences.parsePanelControls(raw),
+        )
+    }
+
+    @Test fun `parsePanelControls migrates legacy combined seat controls in place`() {
+        val raw = "SEAT_VENT,SEAT_HEAT,BRIGHTNESS"
+        assertEquals(
+            listOf(
+                WidgetQuickControl.DRIVER_SEAT_VENT,
+                WidgetQuickControl.PASSENGER_SEAT_VENT,
+                WidgetQuickControl.DRIVER_SEAT_HEAT,
+                WidgetQuickControl.PASSENGER_SEAT_HEAT,
+                WidgetQuickControl.BRIGHTNESS,
+            ),
+            WidgetPreferences.parsePanelControls(raw),
+        )
+    }
+
+    @Test fun `standalone panel is off by default and persists`() {
+        assertFalse(prefs.isStandalonePanelEnabled())
+        prefs.setStandalonePanelEnabled(true)
+        assertTrue(prefs.isStandalonePanelEnabled())
+        assertEquals(true, prefs.getPanelConfig().standaloneEnabled)
+    }
+
+    @Test fun `panel position persists separately from widget position`() {
+        prefs.savePosition(10, 20)
+        prefs.savePanelPosition(300, 400)
+        assertEquals(10, prefs.getX())
+        assertEquals(20, prefs.getY())
+        assertEquals(300, prefs.getPanelX())
+        assertEquals(400, prefs.getPanelY())
+    }
+
     // --- Minimal fake of SharedPreferences used by WidgetPreferences ---
     private fun fakeSharedPrefs(backing: MutableMap<String, Any?>): SharedPreferences {
         return object : SharedPreferences {

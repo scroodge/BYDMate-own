@@ -95,4 +95,30 @@ class DragGestureLogicTest {
         )
         assertEquals(1200 - 78, y)
     }
+
+    // --- Two-finger gesture classification ---
+
+    @Test
+    fun `small two-finger movement is not a swipe yet`() {
+        assertEquals(null, DragGestureLogic.classifyTwoFingerSwipe(10f, 5f, thresholdPx = 32))
+    }
+
+    @Test
+    fun `right swipe increases fan and left swipe decreases it`() {
+        assertEquals(TwoFingerSwipe.FAN_UP, DragGestureLogic.classifyTwoFingerSwipe(60f, 10f, 32))
+        assertEquals(TwoFingerSwipe.FAN_DOWN, DragGestureLogic.classifyTwoFingerSwipe(-60f, -10f, 32))
+    }
+
+    @Test
+    fun `up swipe raises temperature and down swipe lowers it`() {
+        // Screen coordinates: negative dy is an upward swipe.
+        assertEquals(TwoFingerSwipe.TEMP_UP, DragGestureLogic.classifyTwoFingerSwipe(8f, -60f, 32))
+        assertEquals(TwoFingerSwipe.TEMP_DOWN, DragGestureLogic.classifyTwoFingerSwipe(-8f, 60f, 32))
+    }
+
+    @Test
+    fun `diagonal swipe resolves to the dominant axis`() {
+        assertEquals(TwoFingerSwipe.FAN_UP, DragGestureLogic.classifyTwoFingerSwipe(50f, -30f, 32))
+        assertEquals(TwoFingerSwipe.TEMP_DOWN, DragGestureLogic.classifyTwoFingerSwipe(25f, 50f, 32))
+    }
 }

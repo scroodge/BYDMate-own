@@ -1,6 +1,15 @@
 package com.bydmate.app.ui.widget
 
+import kotlin.math.abs
 import kotlin.math.hypot
+
+/** Two-finger swipe on the compact widget: horizontal changes fan, vertical changes temperature. */
+enum class TwoFingerSwipe {
+    FAN_UP,
+    FAN_DOWN,
+    TEMP_UP,
+    TEMP_DOWN,
+}
 
 /**
  * Pure helpers for the floating-widget drag gesture. Kept separate from
@@ -24,6 +33,20 @@ object DragGestureLogic {
     ): Boolean {
         val dist = hypot((widgetCx - trashCx).toDouble(), (widgetCy - trashCy).toDouble())
         return dist <= radiusPx
+    }
+
+    /**
+     * Classifies a two-finger swipe by its centroid displacement: right/left increases/
+     * decreases fan speed; up/down raises/lowers cabin temperature. Returns null until the
+     * displacement reaches [thresholdPx] or when the direction is ambiguous.
+     */
+    fun classifyTwoFingerSwipe(dx: Float, dy: Float, thresholdPx: Int): TwoFingerSwipe? {
+        if (hypot(dx.toDouble(), dy.toDouble()) < thresholdPx) return null
+        return if (abs(dx) >= abs(dy)) {
+            if (dx > 0f) TwoFingerSwipe.FAN_UP else TwoFingerSwipe.FAN_DOWN
+        } else {
+            if (dy < 0f) TwoFingerSwipe.TEMP_UP else TwoFingerSwipe.TEMP_DOWN
+        }
     }
 
     /**

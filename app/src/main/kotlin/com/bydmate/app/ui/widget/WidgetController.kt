@@ -10,14 +10,18 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.bydmate.app.MainActivity
+import com.bydmate.app.data.cloud.CloudLinkEvents
+import com.bydmate.app.data.cloud.CloudLinkStatus
+import com.bydmate.app.domain.calculator.AiRangeMonitor
+import com.bydmate.app.domain.calculator.AiRangeState
+import com.bydmate.app.domain.calculator.Trend
+import com.bydmate.app.domain.calculator.TripRegenMeter
 import com.bydmate.app.service.TrackingService
 import com.bydmate.app.ui.overlay.OverlayLifecycleOwner
 import dagger.hilt.android.EntryPointAccessors
@@ -26,33 +30,33 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import com.bydmate.app.data.cloud.CloudLinkEvents
-import com.bydmate.app.data.cloud.CloudLinkStatus
-import com.bydmate.app.domain.calculator.AiRangeMonitor
-import com.bydmate.app.domain.calculator.AiRangeState
-import com.bydmate.app.domain.calculator.TripRegenMeter
-import com.bydmate.app.domain.calculator.Trend
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
- * Singleton controller that owns the floating-widget + trash-zone overlay
- * lifecycle. Called from TrackingService when the preference + permission
- * allow, and from ActivityLifecycleCallbacks to show/hide across fore/back.
+ * Singleton controller that owns the floating-widget + trash-zone + quick-panel overlay
+ * lifecycle. Called from TrackingService when the preference + permission allow, and from
+ * ActivityLifecycleCallbacks to show/hide across fore/background.
  */
 object WidgetController {
 
     private const val TAG = "WidgetController"
 
-    // Widget dimensions in dp — matches FloatingWidgetView layout
+    // Compact widget dimensions in dp — matches FloatingWidgetView layout
     private const val WIDGET_WIDTH_DP = 260
     private const val WIDGET_HEIGHT_DP = 108
-    private const val QUICK_CONTROLS_HEIGHT_DP = 232
     private const val DRAG_THRESHOLD_DP = 8
+    private const val TWO_FINGER_SWIPE_THRESHOLD_DP = 32
     private const val TRASH_RADIUS_DP = 48
     private const val LONG_PRESS_MS = 1500L
     private const val YANDEX_NAVI_PACKAGE = "ru.yandex.yandexnavi"
     private const val LEFT_TAP_FRACTION = 1f / 3f
+    private const val QUICK_PANEL_MARGIN_DP = 8
+    private const val QUICK_PANEL_GAP_DP = 8
+
     @Volatile private var appForegrounded: Boolean = false
     @Volatile private var previewMode: Boolean = false
 
@@ -61,7 +65,7 @@ object WidgetController {
     private var widgetLifecycle: OverlayLifecycleOwner? = null
     private var widgetParams: WindowManager.LayoutParams? = null
 
-    // Current widget bounds in px after scale; touch-listener reads these
+    // Current widget bounds in px after scale; touch listener reads these
     // to clamp drag positions correctly when the user resized the widget.
     @Volatile private var currentWidgetWpx: Int = 0
     @Volatile private var currentWidgetHpx: Int = 0
@@ -69,21 +73,31 @@ object WidgetController {
     private var trashView: ComposeView? = null
     private var trashLifecycle: OverlayLifecycleOwner? = null
 
-    // This is intentionally a second overlay. The telemetry widget has a raw View touch listener
-    // for dragging, so Compose buttons inside it could never receive a click.
+    // Popup below the telemetry widget. Separate overlay because the compact widget has a raw
+    // View touch listener for drag/long-press/two-finger gestures that would consume Compose taps.
     private var quickControlsView: ComposeView? = null
     private var quickControlsLifecycle: OverlayLifecycleOwner? = null
     private var quickControlsParams: WindowManager.LayoutParams? = null
     private var quickControlsVisible = false
+    private var autoHideJob: Job? = null
+
+    // Standalone large panel placed directly on the home screen, independent from tap-to-open.
+    private var standalonePanelView: ComposeView? = null
+    private var standalonePanelLifecycle: OverlayLifecycleOwner? = null
+    private var standalonePanelParams: WindowManager.LayoutParams? = null
+
     private var commandScope: CoroutineScope? = null
     private var commandPendingState = mutableStateOf(false)
-    /** Toggle state per quick control; read directly from autoservice when the drawer opens. */
+    /** Toggle state per quick control; read directly from autoservice when the panel opens. */
     private val quickStates = mutableStateOf<Map<WidgetQuickControl, Boolean?>>(emptyMap())
 
     private var dataScope: CoroutineScope? = null
     private var dataJob: Job? = null
-    private lateinit var prefsAlphaFlow: kotlinx.coroutines.flow.Flow<Float>
-    private lateinit var prefsScaleFlow: kotlinx.coroutines.flow.Flow<Float>
+    private var configJob: Job? = null
+    private var prefsFlowsStarted = false
+    private lateinit var prefsAlphaFlow: Flow<Float>
+    private lateinit var prefsScaleFlow: Flow<Float>
+    private lateinit var prefsPanelConfigFlow: Flow<WidgetPanelConfig>
 
     // Compose state for the widget data
     private var socState = mutableStateOf<Int?>(null)
@@ -101,25 +115,59 @@ object WidgetController {
     private var voltsState = mutableStateOf<Double?>(null)
     private var alphaState = mutableStateOf(1.0f)
     private var scaleState = mutableStateOf(1.0f)
+    private var panelConfigState = mutableStateOf(WidgetPanelConfig())
     private var trashActive = mutableStateOf(false)
 
     @Synchronized
     fun attach(context: Context) {
-        if (appForegrounded && !previewMode) return  // race-guard, but preview wins
-        if (widgetView != null) return               // already attached
-
+        if (appForegrounded && !previewMode) return
         val appCtx = context.applicationContext
         val prefs = WidgetPreferences(appCtx)
-        // long-press hid widget until user opens MainActivity (preview wins)
-        if (prefs.isHiddenUntilAppLaunch() && !previewMode) return
+        val widgetAllowed = prefs.isEnabled() &&
+            !(prefs.isHiddenUntilAppLaunch() && !previewMode)
+        val standaloneAllowed = prefs.isStandalonePanelEnabled()
+        if (!widgetAllowed && !standaloneAllowed) return
 
-        val windowManager = appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        wm = windowManager
-
-        prefsAlphaFlow = prefs.alphaFlow()
-        prefsScaleFlow = prefs.scaleFlow()
+        val windowManager = wm ?: run {
+            val manager = appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            wm = manager
+            manager
+        }
         val metrics = appCtx.resources.displayMetrics
 
+        if (commandScope == null) {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+            commandScope = scope
+            scope.launch {
+                WidgetAutoOffTimers.events.collect { control ->
+                    quickStates.value = quickStates.value + (control to false)
+                }
+            }
+        }
+        if (!prefsFlowsStarted) {
+            prefsFlowsStarted = true
+            prefsAlphaFlow = prefs.alphaFlow()
+            prefsScaleFlow = prefs.scaleFlow()
+            prefsPanelConfigFlow = prefs.panelConfigFlow()
+            alphaState.value = prefs.getAlpha()
+            scaleState.value = prefs.getScale()
+            panelConfigState.value = prefs.getPanelConfig()
+        }
+        if (widgetAllowed && widgetView == null) {
+            attachCompactWidget(appCtx, prefs, metrics, windowManager)
+        }
+        if (standaloneAllowed && standalonePanelView == null) {
+            attachStandalonePanel(appCtx, prefs, metrics, windowManager)
+        }
+        if (dataJob == null) startDataSubscription()
+    }
+
+    private fun attachCompactWidget(
+        appCtx: Context,
+        prefs: WidgetPreferences,
+        metrics: DisplayMetrics,
+        windowManager: WindowManager,
+    ) {
         val initialScale = prefs.getScale()
         scaleState.value = initialScale
         val widgetWpx = (dp(appCtx, WIDGET_WIDTH_DP) * initialScale).toInt()
@@ -128,28 +176,12 @@ object WidgetController {
         currentWidgetHpx = widgetHpx
         val (startX, startY) = resolveStartPosition(prefs, metrics, widgetWpx, widgetHpx)
 
-        val params = WindowManager.LayoutParams(
-            widgetWpx,
-            widgetHpx,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
+        val params = overlayLayoutParams(widgetWpx, widgetHpx).apply {
             gravity = Gravity.TOP or Gravity.START
             x = startX
             y = startY
         }
-        widgetParams = params
-
         val lifecycleOwner = OverlayLifecycleOwner().also { it.onCreate() }
-        widgetLifecycle = lifecycleOwner
-        commandScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-
         val compose = ComposeView(appCtx).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setViewTreeLifecycleOwner(lifecycleOwner)
@@ -176,17 +208,65 @@ object WidgetController {
             }
             setOnTouchListener(WidgetTouchListener(appCtx, prefs, metrics))
         }
+        widgetLifecycle = lifecycleOwner
+        widgetParams = params
         widgetView = compose
-
         try {
             windowManager.addView(compose, params)
         } catch (e: Exception) {
             Log.e(TAG, "addView failed: ${e.message}")
-            detach()
-            return
+            widgetView = null
+            widgetParams = null
+            widgetLifecycle = null
+            lifecycleOwner.onDestroy()
         }
+    }
 
-        startDataSubscription()
+    private fun attachStandalonePanel(
+        appCtx: Context,
+        prefs: WidgetPreferences,
+        metrics: DisplayMetrics,
+        windowManager: WindowManager,
+    ) {
+        val config = panelConfigState.value
+        val (width, height) = panelSizePx(appCtx, config, includeHeader = true)
+        val (startX, startY) = resolveStandalonePanelPosition(prefs, metrics, width, height)
+        val params = overlayLayoutParams(width, height).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = startX
+            y = startY
+        }
+        val lifecycleOwner = OverlayLifecycleOwner().also { it.onCreate() }
+        val compose = ComposeView(appCtx).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setViewTreeLifecycleOwner(lifecycleOwner)
+            setViewTreeSavedStateRegistryOwner(lifecycleOwner)
+            setContent {
+                WidgetQuickControlsView(
+                    alpha = alphaState.value,
+                    config = panelConfigState.value,
+                    isStandalone = true,
+                    commandPending = commandPendingState.value,
+                    states = quickStates.value,
+                    onToggle = ::toggleQuickControl,
+                    onDragHeader = ::dragStandalonePanel,
+                    onDragEnd = ::saveStandalonePanelPosition,
+                )
+            }
+        }
+        standalonePanelLifecycle = lifecycleOwner
+        standalonePanelParams = params
+        standalonePanelView = compose
+        try {
+            windowManager.addView(compose, params)
+            refreshQuickControlStates(appCtx)
+        } catch (e: Exception) {
+            Log.w(TAG, "addView standalone panel: ${e.message}")
+            standalonePanelView = null
+            standalonePanelParams = null
+            standalonePanelLifecycle = null
+            lifecycleOwner.onDestroy()
+        }
     }
 
     @Synchronized
@@ -207,13 +287,12 @@ object WidgetController {
         val appCtx = context.applicationContext
         val prefs = WidgetPreferences(appCtx)
         if (active) {
-            // Skip preview-attach silently if overlay permission was revoked —
-            // attach() would throw on addView. User toggles widget back on
-            // through the main switch which handles the permission flow.
-            if (prefs.isEnabled() &&
-                widgetView == null &&
-                android.provider.Settings.canDrawOverlays(appCtx)
-            ) attach(appCtx)
+            val shouldShow = prefs.isEnabled() || prefs.isStandalonePanelEnabled()
+            if (shouldShow && android.provider.Settings.canDrawOverlays(appCtx)) {
+                attach(appCtx)
+            } else if (!shouldShow) {
+                detach()
+            }
         } else if (appForegrounded) {
             detach()
         }
@@ -223,10 +302,15 @@ object WidgetController {
     fun detach() {
         dataJob?.cancel()
         dataJob = null
+        configJob?.cancel()
+        configJob = null
+        autoHideJob?.cancel()
+        autoHideJob = null
         dataScope?.cancel()
         dataScope = null
         commandScope?.cancel()
         commandScope = null
+        commandPendingState.value = false
 
         hideTrashZone()
         hideQuickControls()
@@ -242,7 +326,25 @@ object WidgetController {
         widgetView = null
         widgetLifecycle = null
         widgetParams = null
+
+        detachStandalonePanel()
+
         wm = null
+        prefsFlowsStarted = false
+    }
+
+    private fun detachStandalonePanel() {
+        standalonePanelView?.let { v ->
+            try {
+                wm?.removeView(v)
+            } catch (e: Exception) {
+                Log.w(TAG, "removeView standalone panel: ${e.message}")
+            }
+        }
+        standalonePanelLifecycle?.onDestroy()
+        standalonePanelView = null
+        standalonePanelLifecycle = null
+        standalonePanelParams = null
     }
 
     private fun startDataSubscription() {
@@ -300,12 +402,33 @@ object WidgetController {
                     applyScaleChange(snap.scale)
                 }
 
-                // Hide widget while the BYD camera surface is up (rear, front
+                // Hide overlays while the BYD camera surface is up (rear, front
                 // auto-pop, 360°, parking app — all map to com.byd.avc).
                 val hideForCamera = snap.cameraActive
                 widgetView?.visibility = if (hideForCamera) View.GONE else View.VISIBLE
+                standalonePanelView?.visibility = if (hideForCamera) View.GONE else View.VISIBLE
                 if (hideForCamera) hideTrashZone()
                 if (hideForCamera) hideQuickControls()
+            }
+        }
+        configJob = scope.launch {
+            prefsPanelConfigFlow.collect { config -> onPanelConfigChanged(config) }
+        }
+    }
+
+    private fun onPanelConfigChanged(config: WidgetPanelConfig) {
+        panelConfigState.value = config
+        if (!config.standaloneEnabled) {
+            detachStandalonePanel()
+        } else {
+            updateStandalonePanelLayout()
+        }
+        if (quickControlsVisible) {
+            updateQuickControlsLayout()
+            autoHideJob?.cancel()
+            autoHideJob = null
+            if (config.autoHideEnabled) {
+                quickControlsView?.context?.let { restartQuickControlsAutoHide(it) }
             }
         }
     }
@@ -321,11 +444,8 @@ object WidgetController {
         val widgetHpx = (dp(ctx, WIDGET_HEIGHT_DP) * scale).toInt()
         currentWidgetWpx = widgetWpx
         currentWidgetHpx = widgetHpx
-        // Force-fit the explicit pixel size so WindowManager respects the new
-        // bounds (WRAP_CONTENT alone doesn't re-measure on density override).
         params.width = widgetWpx
         params.height = widgetHpx
-        // Re-clamp current position so an enlarged widget doesn't end up off-screen.
         val (clampedX, clampedY) = DragGestureLogic.clampToScreen(
             x = params.x,
             y = params.y,
@@ -373,19 +493,13 @@ object WidgetController {
         val lifecycleOwner = OverlayLifecycleOwner().also { it.onCreate() }
         trashLifecycle = lifecycleOwner
 
-        val params = WindowManager.LayoutParams(
+        val params = overlayLayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
         ).apply {
+            flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         }
 
@@ -420,7 +534,7 @@ object WidgetController {
         trashActive.value = active
     }
 
-    // --- Quick controls ---
+    // --- Quick controls popup ---
 
     private fun toggleQuickControls(context: Context) {
         if (quickControlsVisible) hideQuickControls() else showQuickControls(context)
@@ -429,27 +543,15 @@ object WidgetController {
     private fun showQuickControls(context: Context) {
         if (quickControlsView != null) return
         val windowManager = wm ?: return
-        val widgetLayout = widgetParams ?: return
         val appCtx = context.applicationContext
-        val scale = scaleState.value
-        val width = (dp(appCtx, WIDGET_WIDTH_DP) * scale).toInt()
-        val height = (dp(appCtx, QUICK_CONTROLS_HEIGHT_DP) * scale).toInt()
+        val config = panelConfigState.value
+        val (width, height) = panelSizePx(appCtx, config, includeHeader = false)
         val metrics = appCtx.resources.displayMetrics
-        val params = WindowManager.LayoutParams(
-            width,
-            height,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
+        val (x, y) = resolvePopupPosition(widgetParams, width, height, metrics)
+        val params = overlayLayoutParams(width, height).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = widgetLayout.x
-            y = quickControlsY(widgetLayout.y, height, metrics)
+            this.x = x
+            this.y = y
         }
         val lifecycleOwner = OverlayLifecycleOwner().also { it.onCreate() }
         val compose = ComposeView(appCtx).apply {
@@ -459,7 +561,8 @@ object WidgetController {
             setContent {
                 WidgetQuickControlsView(
                     alpha = alphaState.value,
-                    scaleFactor = scaleState.value,
+                    config = panelConfigState.value,
+                    isStandalone = false,
                     commandPending = commandPendingState.value,
                     states = quickStates.value,
                     onToggle = ::toggleQuickControl,
@@ -473,6 +576,7 @@ object WidgetController {
             windowManager.addView(compose, params)
             quickControlsVisible = true
             refreshQuickControlStates(appCtx)
+            restartQuickControlsAutoHide(appCtx)
         } catch (e: Exception) {
             Log.w(TAG, "addView quick controls: ${e.message}")
             hideQuickControls()
@@ -480,6 +584,8 @@ object WidgetController {
     }
 
     private fun hideQuickControls() {
+        autoHideJob?.cancel()
+        autoHideJob = null
         commandPendingState.value = false
         quickControlsView?.let { view ->
             try { wm?.removeView(view) } catch (_: Exception) {}
@@ -491,18 +597,34 @@ object WidgetController {
         quickControlsVisible = false
     }
 
+    /** Restarts the auto-hide countdown; called when the popup opens and on every tile press. */
+    private fun restartQuickControlsAutoHide(context: Context) {
+        if (!quickControlsVisible) return
+        autoHideJob?.cancel()
+        autoHideJob = null
+        val prefs = WidgetPreferences(context.applicationContext)
+        if (!prefs.isPanelAutoHideEnabled()) return
+        val scope = commandScope ?: return
+        val timeoutMs = prefs.getPanelAutoHideSeconds() * 1000L
+        autoHideJob = scope.launch {
+            delay(timeoutMs)
+            autoHideJob = null
+            if (quickControlsVisible) hideQuickControls()
+        }
+    }
+
     private fun updateQuickControlsLayout() {
         val view = quickControlsView ?: return
         val params = quickControlsParams ?: return
-        val widgetLayout = widgetParams ?: return
         val windowManager = wm ?: return
         val context = view.context ?: return
-        val scale = scaleState.value
-        val height = (dp(context, QUICK_CONTROLS_HEIGHT_DP) * scale).toInt()
-        params.width = (dp(context, WIDGET_WIDTH_DP) * scale).toInt()
+        val metrics = context.resources.displayMetrics
+        val (width, height) = panelSizePx(context, panelConfigState.value, includeHeader = false)
+        val (x, y) = resolvePopupPosition(widgetParams, width, height, metrics)
+        params.width = width
         params.height = height
-        params.x = widgetLayout.x
-        params.y = quickControlsY(widgetLayout.y, height, context.resources.displayMetrics)
+        params.x = x
+        params.y = y
         try {
             windowManager.updateViewLayout(view, params)
         } catch (e: Exception) {
@@ -510,8 +632,134 @@ object WidgetController {
         }
     }
 
-    private fun quickControlsY(widgetY: Int, controlsHeight: Int, metrics: DisplayMetrics): Int =
-        (widgetY + currentWidgetHpx).coerceAtMost((metrics.heightPixels - controlsHeight).coerceAtLeast(0))
+    private fun resolvePopupPosition(
+        widgetLayout: WindowManager.LayoutParams?,
+        panelWidth: Int,
+        panelHeight: Int,
+        metrics: DisplayMetrics,
+    ): Pair<Int, Int> {
+        val margin = dpFromMetrics(metrics, QUICK_PANEL_MARGIN_DP)
+        val gap = dpFromMetrics(metrics, QUICK_PANEL_GAP_DP)
+        val maxX = (metrics.widthPixels - panelWidth - margin).coerceAtLeast(margin)
+        val maxY = (metrics.heightPixels - panelHeight - margin).coerceAtLeast(margin)
+        if (widgetLayout == null) {
+            return ((metrics.widthPixels - panelWidth) / 2).coerceIn(margin, maxX) to
+                ((metrics.heightPixels - panelHeight) / 2).coerceIn(margin, maxY)
+        }
+        val x = (widgetLayout.x + (currentWidgetWpx - panelWidth) / 2).coerceIn(margin, maxX)
+        val belowY = widgetLayout.y + currentWidgetHpx + gap
+        val aboveY = widgetLayout.y - panelHeight - gap
+        val y = when {
+            belowY + panelHeight <= metrics.heightPixels - margin -> belowY
+            aboveY >= margin -> aboveY
+            else -> ((metrics.heightPixels - panelHeight) / 2).coerceIn(margin, maxY)
+        }
+        return x to y
+    }
+
+    private fun panelSizePx(
+        context: Context,
+        config: WidgetPanelConfig,
+        includeHeader: Boolean,
+    ): Pair<Int, Int> {
+        val metrics = context.resources.displayMetrics
+        val density = metrics.density
+        val rawWidth = (QUICK_PANEL_BASE_WIDTH_DP * density * config.scale).roundToInt()
+        val rawHeight = (quickPanelHeightDp(config, includeHeader) * density * config.scale).roundToInt()
+        val margin = dp(context, QUICK_PANEL_MARGIN_DP)
+        val maxWidth = (metrics.widthPixels - margin * 2).coerceAtLeast(1)
+        val maxHeight = (metrics.heightPixels - margin * 2).coerceAtLeast(1)
+        return rawWidth.coerceAtMost(maxWidth) to rawHeight.coerceAtMost(maxHeight)
+    }
+
+    // --- Standalone quick panel ---
+
+    private fun dragStandalonePanel(dx: Float, dy: Float) {
+        val view = standalonePanelView ?: return
+        val params = standalonePanelParams ?: return
+        val windowManager = wm ?: return
+        val metrics = view.context.resources.displayMetrics
+        val (x, y) = DragGestureLogic.clampToScreen(
+            x = params.x + dx.toInt(),
+            y = params.y + dy.toInt(),
+            widgetWidth = params.width,
+            widgetHeight = params.height,
+            screenWidth = metrics.widthPixels,
+            screenHeight = metrics.heightPixels,
+        )
+        params.x = x
+        params.y = y
+        try {
+            windowManager.updateViewLayout(view, params)
+        } catch (_: Exception) {}
+    }
+
+    private fun saveStandalonePanelPosition() {
+        val params = standalonePanelParams ?: return
+        val context = standalonePanelView?.context ?: return
+        WidgetPreferences(context.applicationContext).savePanelPosition(params.x, params.y)
+    }
+
+    private fun updateStandalonePanelLayout() {
+        val view = standalonePanelView ?: return
+        val params = standalonePanelParams ?: return
+        val windowManager = wm ?: return
+        val context = view.context ?: return
+        val metrics = context.resources.displayMetrics
+        val config = panelConfigState.value
+        val (width, height) = panelSizePx(context, config, includeHeader = true)
+        params.width = width
+        params.height = height
+        val prefs = WidgetPreferences(context.applicationContext)
+        val saved = prefs.getPanelX() != 0 || prefs.getPanelY() != 0
+        if (saved) {
+            val (x, y) = DragGestureLogic.clampToScreen(
+                x = params.x,
+                y = params.y,
+                widgetWidth = width,
+                widgetHeight = height,
+                screenWidth = metrics.widthPixels,
+                screenHeight = metrics.heightPixels,
+            )
+            params.x = x
+            params.y = y
+        } else {
+            val (x, y) = resolveStandalonePanelPosition(prefs, metrics, width, height)
+            params.x = x
+            params.y = y
+        }
+        try {
+            windowManager.updateViewLayout(view, params)
+        } catch (e: Exception) {
+            Log.w(TAG, "updateViewLayout standalone panel: ${e.message}")
+        }
+    }
+
+    private fun resolveStandalonePanelPosition(
+        prefs: WidgetPreferences,
+        metrics: DisplayMetrics,
+        panelWidth: Int,
+        panelHeight: Int,
+    ): Pair<Int, Int> {
+        val savedX = prefs.getPanelX()
+        val savedY = prefs.getPanelY()
+        val (x, y) = if (savedX == 0 && savedY == 0) {
+            (metrics.widthPixels - panelWidth) / 2 to
+                ((metrics.heightPixels - panelHeight) / 2 - dpFromMetrics(metrics, 48))
+        } else {
+            savedX to savedY
+        }
+        return DragGestureLogic.clampToScreen(
+            x = x,
+            y = y,
+            widgetWidth = panelWidth,
+            widgetHeight = panelHeight,
+            screenWidth = metrics.widthPixels,
+            screenHeight = metrics.heightPixels,
+        )
+    }
+
+    // --- Quick control commands ---
 
     private fun quickExecutor(context: Context): WidgetQuickCommandExecutor =
         EntryPointAccessors.fromApplication(
@@ -533,12 +781,16 @@ object WidgetController {
     }
 
     private fun toggleQuickControl(control: WidgetQuickControl) {
-        sendQuickControl(control, enabled = quickStates.value[control] != true)
+        val context = (quickControlsView ?: standalonePanelView ?: widgetView)?.context ?: return
+        val appCtx = context.applicationContext
+        restartQuickControlsAutoHide(appCtx)
+        if (commandPendingState.value) return
+        WidgetBeep.play()
+        sendQuickControl(appCtx, control, enabled = quickStates.value[control] != true)
     }
 
-    private fun sendQuickControl(control: WidgetQuickControl, enabled: Boolean) {
+    private fun sendQuickControl(context: Context, control: WidgetQuickControl, enabled: Boolean) {
         if (commandPendingState.value) return
-        val context = widgetView?.context ?: return
         val scope = commandScope ?: return
         commandPendingState.value = true
         scope.launch {
@@ -551,6 +803,8 @@ object WidgetController {
             commandPendingState.value = false
             if (result is WidgetQuickCommandExecutor.Result.Sent) {
                 quickStates.value = quickStates.value + (control to enabled)
+                if (enabled) WidgetAutoOffTimers.schedule(context, control)
+                else WidgetAutoOffTimers.cancel(context, control)
             } else {
                 refreshQuickControlStates(context)
             }
@@ -565,7 +819,56 @@ object WidgetController {
         }
     }
 
+    private fun handleTwoFingerGesture(context: Context, swipe: TwoFingerSwipe) {
+        if (commandPendingState.value) return
+        val scope = commandScope ?: return
+        WidgetBeep.play()
+        commandPendingState.value = true
+        val appCtx = context.applicationContext
+        scope.launch {
+            val result = try {
+                val executor = quickExecutor(appCtx)
+                when (swipe) {
+                    TwoFingerSwipe.FAN_UP -> executor.adjustFanSpeed(+1)
+                    TwoFingerSwipe.FAN_DOWN -> executor.adjustFanSpeed(-1)
+                    TwoFingerSwipe.TEMP_UP -> executor.adjustTemperature(+1)
+                    TwoFingerSwipe.TEMP_DOWN -> executor.adjustTemperature(-1)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "two-finger gesture failed: ${e.message}")
+                WidgetQuickCommandExecutor.Result.Failed
+            }
+            commandPendingState.value = false
+            val message = when (result) {
+                is WidgetQuickCommandExecutor.Result.Sent -> result.message
+                is WidgetQuickCommandExecutor.Result.Rejected -> "Команда отклонена: ${result.reason}"
+                WidgetQuickCommandExecutor.Result.Failed -> "Не удалось выполнить команду"
+            }
+            try {
+                android.widget.Toast.makeText(appCtx, message, android.widget.Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {}
+            if (quickControlsVisible) {
+                // Keep a currently open popup visible while the user is interacting with the widget.
+                restartQuickControlsAutoHide(appCtx)
+            }
+        }
+    }
+
     // --- Helpers ---
+
+    private fun overlayLayoutParams(width: Int, height: Int): WindowManager.LayoutParams =
+        WindowManager.LayoutParams(
+            width,
+            height,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        )
 
     private fun resolveStartPosition(
         prefs: WidgetPreferences,
@@ -576,7 +879,6 @@ object WidgetController {
         val savedX = prefs.getX()
         val savedY = prefs.getY()
         return if (savedX == 0 && savedY == 0) {
-            // Default: centered on screen so user notices it immediately.
             val x = (metrics.widthPixels - widgetWpx) / 2
             val y = (metrics.heightPixels - widgetHpx) / 2
             DragGestureLogic.clampToScreen(
@@ -600,10 +902,10 @@ object WidgetController {
     }
 
     private fun dp(context: Context, dp: Int): Int =
-        (dp * context.resources.displayMetrics.density).toInt()
+        (dp * context.resources.displayMetrics.density).roundToInt()
 
     private fun dpFromMetrics(metrics: DisplayMetrics, dp: Int): Int =
-        (dp * metrics.density).toInt()
+        (dp * metrics.density).roundToInt()
 
     // --- Touch handling ---
 
@@ -611,7 +913,7 @@ object WidgetController {
         private val context: Context,
         private val prefs: WidgetPreferences,
         private val metrics: DisplayMetrics,
-    ) : android.view.View.OnTouchListener {
+    ) : View.OnTouchListener {
 
         // Read from controller state on each gesture so resize-mid-session
         // (e.g. user moved the size slider in Settings) doesn't leave us
@@ -624,16 +926,22 @@ object WidgetController {
         private var initialParamX = 0
         private var initialParamY = 0
         private var dragging = false
+        private var multiTouch = false
+        private var gestureFired = false
+        private var gestureStartCx = 0f
+        private var gestureStartCy = 0f
         private val longPressHandler = android.os.Handler(android.os.Looper.getMainLooper())
         private var longPressRunnable: Runnable? = null
 
-        override fun onTouch(v: android.view.View, event: MotionEvent): Boolean {
+        override fun onTouch(v: View, event: MotionEvent): Boolean {
             val params = widgetParams ?: return false
             val windowManager = wm ?: return false
             val thresholdPx = dpFromMetrics(metrics, DRAG_THRESHOLD_DP)
 
-            when (event.action) {
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    multiTouch = false
+                    gestureFired = false
                     downX = event.rawX
                     downY = event.rawY
                     initialParamX = params.x
@@ -658,7 +966,38 @@ object WidgetController {
                     longPressHandler.postDelayed(runnable, LONG_PRESS_MS)
                     return true
                 }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (event.pointerCount >= 2) {
+                        longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                        longPressRunnable = null
+                        if (dragging) {
+                            dragging = false
+                            hideTrashZone()
+                        }
+                        multiTouch = true
+                        gestureFired = false
+                        gestureStartCx = centroidX(event)
+                        gestureStartCy = centroidY(event)
+                        return true
+                    }
+                }
                 MotionEvent.ACTION_MOVE -> {
+                    if (multiTouch) {
+                        if (!gestureFired && event.pointerCount >= 2) {
+                            val dx = centroidX(event) - gestureStartCx
+                            val dy = centroidY(event) - gestureStartCy
+                            val swipe = DragGestureLogic.classifyTwoFingerSwipe(
+                                dx = dx,
+                                dy = dy,
+                                thresholdPx = dpFromMetrics(metrics, TWO_FINGER_SWIPE_THRESHOLD_DP),
+                            )
+                            if (swipe != null) {
+                                gestureFired = true
+                                handleTwoFingerGesture(context, swipe)
+                            }
+                        }
+                        return true
+                    }
                     val dx = (event.rawX - downX).toInt()
                     val dy = (event.rawY - downY).toInt()
                     val totalDistPx = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toInt()
@@ -689,7 +1028,7 @@ object WidgetController {
                         val widgetCy = clampedY + widgetHpx / 2
                         val trashCx = metrics.widthPixels / 2
                         val trashRadiusPx = dpFromMetrics(metrics, TRASH_RADIUS_DP)
-                        val trashBottomMarginPx = dpFromMetrics(metrics, 24 + 36)  // 24dp from bottom + half of 72dp halo
+                        val trashBottomMarginPx = dpFromMetrics(metrics, 24 + 36)
                         val trashCy = metrics.heightPixels - trashBottomMarginPx
                         val inside = DragGestureLogic.isInsideTrash(
                             widgetCx = widgetCx, widgetCy = widgetCy,
@@ -700,17 +1039,27 @@ object WidgetController {
                     }
                     return true
                 }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    // Keep swallowing events until the last finger lifts so a two-finger
+                    // swipe never degrades into a drag/tap of the compact widget.
+                    if (multiTouch) return true
+                }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
                     longPressRunnable = null
+                    if (multiTouch) {
+                        multiTouch = false
+                        gestureFired = false
+                        dragging = false
+                        return true
+                    }
                     val dx = (event.rawX - downX).toInt()
                     val dy = (event.rawY - downY).toInt()
                     val wasTap = DragGestureLogic.isTap(0, 0, dx, dy, thresholdPx)
 
                     if (wasTap) {
                         if (prefs.isQuickControlsEnabled()) {
-                            // It is a separate overlay, so buttons remain clickable despite this
-                            // raw touch listener owning drag and long-press recognition.
+                            // Separate overlay, so buttons remain clickable despite this raw listener.
                             toggleQuickControls(context)
                         } else {
                             // Quick controls are deliberately opt-in. Preserve the established
@@ -747,6 +1096,16 @@ object WidgetController {
                 }
             }
             return false
+        }
+
+        private fun centroidX(event: MotionEvent): Float {
+            if (event.pointerCount < 2) return event.rawX
+            return (event.getRawX(0) + event.getRawX(1)) / 2f
+        }
+
+        private fun centroidY(event: MotionEvent): Float {
+            if (event.pointerCount < 2) return event.rawY
+            return (event.getRawY(0) + event.getRawY(1)) / 2f
         }
     }
 }

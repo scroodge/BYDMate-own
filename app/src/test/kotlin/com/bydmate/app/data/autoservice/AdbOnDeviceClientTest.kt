@@ -131,6 +131,38 @@ class AdbOnDeviceClientTest {
     }
 
     @Test
+    fun `widget driver seat heat toggles and verifies only the driver`() = runTest {
+        val driverWrite = "service call autoservice 6 i32 1023 i32 1125122068 i32 1"
+        val driverRead = "service call autoservice 5 i32 1023 i32 1335885835"
+        val fake = FakeProtocol(execResponses = mapOf(
+            driverWrite to "Result: Parcel(00000001)",
+            driverRead to "Result: Parcel(00000000 00000001   '........')",
+        ))
+        val widget = WidgetQuickCommandExecutor(newClient(fake))
+
+        val result = widget.set(WidgetQuickControl.DRIVER_SEAT_HEAT, enabled = false)
+
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев водителя: выключено"), result)
+        assertEquals(listOf(driverWrite, driverRead), fake.execCalls)
+    }
+
+    @Test
+    fun `widget passenger seat heat toggles and verifies only the passenger`() = runTest {
+        val passengerWrite = "service call autoservice 6 i32 1023 i32 1125122076 i32 3"
+        val passengerRead = "service call autoservice 5 i32 1023 i32 1335885843"
+        val fake = FakeProtocol(execResponses = mapOf(
+            passengerWrite to "Result: Parcel(00000001)",
+            passengerRead to "Result: Parcel(00000000 00000003   '........')",
+        ))
+        val widget = WidgetQuickCommandExecutor(newClient(fake))
+
+        val result = widget.set(WidgetQuickControl.PASSENGER_SEAT_HEAT, enabled = true)
+
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев пассажира: включено"), result)
+        assertEquals(listOf(passengerWrite, passengerRead), fake.execCalls)
+    }
+
+    @Test
     fun `widget retries a stale seat heat read without resending the command`() = runTest {
         val write = "service call autoservice 6 i32 1023 i32 1125122068 i32 1"
         val read = "service call autoservice 5 i32 1023 i32 1335885835"
@@ -149,45 +181,105 @@ class AdbOnDeviceClientTest {
     }
 
     @Test
-    fun `widget interior light toggle writes fixed fid without read back`() = runTest {
-        val writeOn = "service call autoservice 6 i32 1023 i32 1330643002 i32 2"
-        val writeOff = "service call autoservice 6 i32 1023 i32 1330643002 i32 1"
+    fun `widget driver seat vent toggles and verifies only the driver`() = runTest {
+        val write = "service call autoservice 6 i32 1023 i32 1125122064 i32 3"
+        val read = "service call autoservice 5 i32 1023 i32 1335885832"
+        val fake = FakeProtocol(execResponses = mapOf(
+            write to "Result: Parcel(00000001)",
+            read to "Result: Parcel(00000000 00000003   '........')",
+        ))
+        val widget = WidgetQuickCommandExecutor(newClient(fake))
+
+        val result = widget.set(WidgetQuickControl.DRIVER_SEAT_VENT, enabled = true)
+
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Обдув водителя: включено"), result)
+        assertEquals(listOf(write, read), fake.execCalls)
+    }
+
+    @Test
+    fun `widget passenger seat vent toggles and verifies only the passenger`() = runTest {
+        val write = "service call autoservice 6 i32 1023 i32 1125122072 i32 1"
+        val read = "service call autoservice 5 i32 1023 i32 1335885840"
+        val fake = FakeProtocol(execResponses = mapOf(
+            write to "Result: Parcel(00000001)",
+            read to "Result: Parcel(00000000 00000001   '........')",
+        ))
+        val widget = WidgetQuickCommandExecutor(newClient(fake))
+
+        val result = widget.set(WidgetQuickControl.PASSENGER_SEAT_VENT, enabled = false)
+
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Обдув пассажира: выключено"), result)
+        assertEquals(listOf(write, read), fake.execCalls)
+    }
+
+    @Test
+    fun `widget DRL toggles fixed fid with read back`() = runTest {
+        val writeOn = "service call autoservice 6 i32 1004 i32 1125122118 i32 1"
+        val readOn = "service call autoservice 5 i32 1004 i32 985661476"
+        val writeOff = "service call autoservice 6 i32 1004 i32 1125122118 i32 2"
+        var reads = 0
+        val fake = FakeProtocol(execHandler = { cmd ->
+            when (cmd) {
+                writeOn, writeOff -> "Result: Parcel(00000001)"
+                readOn -> if (reads++ == 0) {
+                    "Result: Parcel(00000000 00000001   '........')"
+                } else {
+                    "Result: Parcel(00000000 00000002   '........')"
+                }
+                else -> null
+            }
+        })
+        val widget = WidgetQuickCommandExecutor(newClient(fake))
+
+        assertEquals(
+            WidgetQuickCommandExecutor.Result.Sent("ДХО: включено"),
+            widget.set(WidgetQuickControl.DRL, enabled = true),
+        )
+        assertEquals(
+            WidgetQuickCommandExecutor.Result.Sent("ДХО: выключено"),
+            widget.set(WidgetQuickControl.DRL, enabled = false),
+        )
+        assertEquals(listOf(writeOn, readOn, writeOff, readOn), fake.execCalls)
+    }
+
+    @Test
+    fun `widget rear defrost toggles without read back`() = runTest {
+        val writeOn = "service call autoservice 6 i32 1000 i32 501219357 i32 1"
+        val writeOff = "service call autoservice 6 i32 1000 i32 501219357 i32 0"
         val fake = FakeProtocol(execResponses = mapOf(
             writeOn to "Result: Parcel(00000001)",
             writeOff to "Result: Parcel(00000001)",
         ))
         val widget = WidgetQuickCommandExecutor(newClient(fake))
 
-        val on = widget.set(WidgetQuickControl.INTERIOR_LIGHT, enabled = true)
-        val off = widget.set(WidgetQuickControl.INTERIOR_LIGHT, enabled = false)
+        val on = widget.set(WidgetQuickControl.REAR_DEFROST, enabled = true)
+        val off = widget.set(WidgetQuickControl.REAR_DEFROST, enabled = false)
 
-        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Плафоны салона: включено"), on)
-        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Плафоны салона: выключено"), off)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Заднее стекло: включено"), on)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Заднее стекло: выключено"), off)
         assertEquals(listOf(writeOn, writeOff), fake.execCalls)
     }
 
     @Test
-    fun `interior light action is accepted without read back`() = runTest {
-        val write = "service call autoservice 6 i32 1023 i32 1330643002 i32 2"
-        val fake = FakeProtocol(execResponses = mapOf(write to "Result: Parcel(00000001)"))
-        val client = newClient(fake)
-        client.connect()
-
-        val result = client.executeAutoserviceActuation(AutoserviceActuation.INTERIOR_LIGHT_ON)
-
-        assertEquals(AutoserviceActuationResult(accepted = true, verified = null), result)
-        assertEquals(listOf(write), fake.execCalls)
-    }
-
-    @Test
-    fun `quick control state read does not overwrite interior light without read back`() = runTest {
+    fun `quick control state read maps autoservice and brightness reads`() = runTest {
         val reads = "echo @vfas0;service call autoservice 5 i32 1023 i32 1335885835;" +
             "echo @vfas1;service call autoservice 5 i32 1023 i32 1335885843;" +
-            "echo @vfas2;service call autoservice 5 i32 1004 i32 985661476"
+            "echo @vfas2;service call autoservice 5 i32 1023 i32 1335885832;" +
+            "echo @vfas3;service call autoservice 5 i32 1023 i32 1335885840;" +
+            "echo @vfas4;service call autoservice 5 i32 1000 i32 1077936148;" +
+            "echo @vfas5;service call autoservice 5 i32 1000 i32 1077936146;" +
+            "echo @vfas6;service call autoservice 5 i32 1023 i32 1196425244;" +
+            "echo @vfas7;service call autoservice 5 i32 1004 i32 985661476"
         val fake = FakeProtocol(execResponses = mapOf(
             reads to "@vfas0\nResult: Parcel(00000000 00000001   '........')\n" +
                 "@vfas1\nResult: Parcel(00000000 00000001   '........')\n" +
-                "@vfas2\nResult: Parcel(00000000 00000002   '........')",
+                "@vfas2\nResult: Parcel(00000000 0000ffff   '........')\n" +
+                "@vfas3\nResult: Parcel(00000000 0000ffff   '........')\n" +
+                "@vfas4\nResult: Parcel(00000000 00000001   '........')\n" +
+                "@vfas5\nResult: Parcel(00000000 00000000   '........')\n" +
+                "@vfas6\nResult: Parcel(00000000 00000002   '........')\n" +
+                "@vfas7\nResult: Parcel(00000000 00000001   '........')",
+            "settings get system screen_brightness" to "200\n",
         ))
         val widget = WidgetQuickCommandExecutor(newClient(fake))
 
@@ -197,11 +289,75 @@ class AdbOnDeviceClientTest {
             mapOf(
                 WidgetQuickControl.DRIVER_SEAT_HEAT to false,
                 WidgetQuickControl.PASSENGER_SEAT_HEAT to false,
-                WidgetQuickControl.DRL to false,
+                WidgetQuickControl.DRIVER_SEAT_VENT to null,
+                WidgetQuickControl.PASSENGER_SEAT_VENT to null,
+                WidgetQuickControl.RECIRCULATION to true,
+                WidgetQuickControl.AUTO_CLIMATE to true,
+                WidgetQuickControl.WIPER_SERVICE to false,
+                WidgetQuickControl.DRL to true,
+                WidgetQuickControl.BRIGHTNESS to true,
             ),
             states,
         )
-        assertNull(states[WidgetQuickControl.INTERIOR_LIGHT])
+        assertNull(states[WidgetQuickControl.REAR_DEFROST])
+    }
+
+    @Test
+    fun `widget brightness toggle writes fixed day brightness over shell`() = runTest {
+        val fake = FakeProtocol(execResponses = mapOf(
+            "settings put system screen_brightness_mode 0" to "",
+            "settings put system screen_brightness 200" to "",
+            "settings get system screen_brightness" to "200\n",
+        ))
+        val widget = WidgetQuickCommandExecutor(newClient(fake))
+
+        val result = widget.set(WidgetQuickControl.BRIGHTNESS, enabled = true)
+
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Яркость планшета: день"), result)
+        assertEquals(
+            listOf(
+                "settings put system screen_brightness_mode 0",
+                "settings put system screen_brightness 200",
+                "settings get system screen_brightness",
+            ),
+            fake.execCalls,
+        )
+    }
+
+    @Test
+    fun `two-finger fan gesture reads current level and writes next fixed level`() = runTest {
+        val readAll = "echo @vfas0;service call autoservice 5 i32 1000 i32 1077936156"
+        val write = "service call autoservice 6 i32 1000 i32 501219340 i32 4"
+        val readBack = "service call autoservice 5 i32 1000 i32 1077936156"
+        val fake = FakeProtocol(execResponses = mapOf(
+            readAll to "@vfas0\nResult: Parcel(00000000 00000003   '........')",
+            write to "Result: Parcel(00000001)",
+            readBack to "Result: Parcel(00000000 00000004   '........')",
+        ))
+        val widget = WidgetQuickCommandExecutor(newClient(fake))
+
+        val result = widget.adjustFanSpeed(+1)
+
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Вентилятор: 4"), result)
+        assertEquals(listOf(readAll, write, readBack), fake.execCalls)
+    }
+
+    @Test
+    fun `two-finger temperature gesture reads current level and writes next fixed level`() = runTest {
+        val readAll = "echo @vfas0;service call autoservice 5 i32 1000 i32 1077936168"
+        val write = "service call autoservice 6 i32 1000 i32 501219368 i32 23"
+        val readBack = "service call autoservice 5 i32 1000 i32 1077936168"
+        val fake = FakeProtocol(execResponses = mapOf(
+            readAll to "@vfas0\nResult: Parcel(00000000 00000018   '........')",
+            write to "Result: Parcel(00000001)",
+            readBack to "Result: Parcel(00000000 00000017   '........')",
+        ))
+        val widget = WidgetQuickCommandExecutor(newClient(fake))
+
+        val result = widget.adjustTemperature(-1)
+
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Температура: 23°C"), result)
+        assertEquals(listOf(readAll, write, readBack), fake.execCalls)
     }
 
     @Test
@@ -254,19 +410,19 @@ class AdbOnDeviceClientTest {
     }
 
     @Test
-    fun `wiper service off writes zero and verifies read back zero`() = runTest {
-        val write = "service call autoservice 6 i32 1023 i32 1330642972 i32 0"
+    fun `wiper service off writes close value two and verifies read back two`() = runTest {
+        val write = "service call autoservice 6 i32 1023 i32 1330642972 i32 2"
         val read = "service call autoservice 5 i32 1023 i32 1196425244"
         val fake = FakeProtocol(execResponses = mapOf(
             write to "Result: Parcel(00000001)",
-            read to "Result: Parcel(00000000 00000000   '........')",
+            read to "Result: Parcel(00000000 00000002   '........')",
         ))
         val client = newClient(fake)
         client.connect()
 
         val result = client.executeAutoserviceActuation(AutoserviceActuation.WIPER_SERVICE_OFF)
 
-        assertEquals(AutoserviceActuationResult(true, true, 0), result)
+        assertEquals(AutoserviceActuationResult(true, true, 2), result)
         assertEquals(listOf(write, read), fake.execCalls)
     }
 

@@ -49,6 +49,7 @@ import org.json.JSONObject
 import kotlinx.coroutines.withContext
 import com.bydmate.app.service.BootReceiver
 import com.bydmate.app.service.TrackingService
+import com.bydmate.app.ui.widget.WidgetQuickControl
 import java.io.File
 import java.io.FileWriter
 import java.text.SimpleDateFormat
@@ -157,8 +158,17 @@ data class SettingsUiState(
     val floatingWidgetNeedsPermission: Boolean = false,
     /** Proportional widget size, 0.7–2.0 (see WidgetPreferences.SCALE_MIN/MAX). */
     val floatingWidgetScale: Float = 1.0f,
-    /** Explicit opt-in for the widget's vehicle quick-controls drawer. */
+    /** Explicit opt-in for the widget's vehicle quick-controls panel. */
     val floatingWidgetQuickControlsEnabled: Boolean = false,
+    val floatingWidgetPanelScale: Float = 1.0f,
+    val floatingWidgetGridColumns: Int = com.bydmate.app.ui.widget.WidgetPreferences.DEFAULT_GRID_COLUMNS,
+    val floatingWidgetButtonScale: Float = 1.0f,
+    val floatingWidgetIconScale: Float = 1.0f,
+    val floatingWidgetAutoHideEnabled: Boolean = true,
+    val floatingWidgetAutoHideSeconds: Int = com.bydmate.app.ui.widget.WidgetPreferences.PANEL_AUTO_HIDE_SECONDS_DEFAULT,
+    val floatingWidgetControls: List<WidgetQuickControl> = WidgetQuickControl.defaultOrder,
+    /** Standalone large button panel placed on the home screen without tapping the compact widget. */
+    val floatingWidgetStandalonePanelEnabled: Boolean = false,
     val daemonStatus: DaemonStatus = DaemonStatus.UNKNOWN,
     val cloudSyncEnabled: Boolean = true,
     val cloudSyncUrl: String = SettingsRepository.DEFAULT_CLOUD_SYNC_URL,
@@ -408,6 +418,14 @@ class SettingsViewModel @Inject constructor(
                 floatingWidgetNeedsPermission = enabled && !canDraw,
                 floatingWidgetScale = prefs.getScale(),
                 floatingWidgetQuickControlsEnabled = prefs.isQuickControlsEnabled(),
+                floatingWidgetPanelScale = prefs.getPanelScale(),
+                floatingWidgetGridColumns = prefs.getPanelGridColumns(),
+                floatingWidgetButtonScale = prefs.getPanelButtonScale(),
+                floatingWidgetIconScale = prefs.getPanelIconScale(),
+                floatingWidgetAutoHideEnabled = prefs.isPanelAutoHideEnabled(),
+                floatingWidgetAutoHideSeconds = prefs.getPanelAutoHideSeconds(),
+                floatingWidgetControls = prefs.getPanelControls(),
+                floatingWidgetStandalonePanelEnabled = prefs.isStandalonePanelEnabled(),
             )
         }
     }
@@ -424,6 +442,71 @@ class SettingsViewModel @Inject constructor(
     fun setFloatingWidgetQuickControlsEnabled(enabled: Boolean) {
         com.bydmate.app.ui.widget.WidgetPreferences(appContext).setQuickControlsEnabled(enabled)
         _uiState.update { it.copy(floatingWidgetQuickControlsEnabled = enabled) }
+    }
+
+    fun setFloatingWidgetPanelScale(scale: Float) {
+        val prefs = com.bydmate.app.ui.widget.WidgetPreferences(appContext)
+        prefs.setPanelScale(scale)
+        _uiState.update { it.copy(floatingWidgetPanelScale = prefs.getPanelScale()) }
+    }
+
+    fun setFloatingWidgetGridColumns(columns: Int) {
+        val prefs = com.bydmate.app.ui.widget.WidgetPreferences(appContext)
+        prefs.setPanelGridColumns(columns)
+        _uiState.update { it.copy(floatingWidgetGridColumns = prefs.getPanelGridColumns()) }
+    }
+
+    fun setFloatingWidgetButtonScale(scale: Float) {
+        val prefs = com.bydmate.app.ui.widget.WidgetPreferences(appContext)
+        prefs.setPanelButtonScale(scale)
+        _uiState.update { it.copy(floatingWidgetButtonScale = prefs.getPanelButtonScale()) }
+    }
+
+    fun setFloatingWidgetIconScale(scale: Float) {
+        val prefs = com.bydmate.app.ui.widget.WidgetPreferences(appContext)
+        prefs.setPanelIconScale(scale)
+        _uiState.update { it.copy(floatingWidgetIconScale = prefs.getPanelIconScale()) }
+    }
+
+    fun setFloatingWidgetAutoHideEnabled(enabled: Boolean) {
+        val prefs = com.bydmate.app.ui.widget.WidgetPreferences(appContext)
+        prefs.setPanelAutoHideEnabled(enabled)
+        _uiState.update { it.copy(floatingWidgetAutoHideEnabled = prefs.isPanelAutoHideEnabled()) }
+    }
+
+    fun setFloatingWidgetAutoHideSeconds(seconds: Int) {
+        val prefs = com.bydmate.app.ui.widget.WidgetPreferences(appContext)
+        prefs.setPanelAutoHideSeconds(seconds)
+        _uiState.update { it.copy(floatingWidgetAutoHideSeconds = prefs.getPanelAutoHideSeconds()) }
+    }
+
+    fun setFloatingWidgetControls(controls: List<WidgetQuickControl>) {
+        val prefs = com.bydmate.app.ui.widget.WidgetPreferences(appContext)
+        prefs.setPanelControls(controls)
+        _uiState.update { it.copy(floatingWidgetControls = prefs.getPanelControls()) }
+    }
+
+    fun setFloatingWidgetStandalonePanelEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val prefs = com.bydmate.app.ui.widget.WidgetPreferences(appContext)
+            if (enabled && !android.provider.Settings.canDrawOverlays(appContext)) {
+                val adbGranted = runCatching {
+                    adbOnDeviceClient.isConnected() && adbOnDeviceClient.grantOverlayAppop(appContext.packageName)
+                }.getOrDefault(false)
+                if (!adbGranted) {
+                    runCatching {
+                        appContext.startActivity(
+                            android.content.Intent(
+                                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                android.net.Uri.parse("package:${appContext.packageName}"),
+                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                }
+            }
+            prefs.setStandalonePanelEnabled(enabled)
+            _uiState.update { it.copy(floatingWidgetStandalonePanelEnabled = enabled) }
+        }
     }
 
     /**

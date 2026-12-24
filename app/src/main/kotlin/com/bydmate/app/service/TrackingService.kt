@@ -542,7 +542,9 @@ class TrackingService : Service(), LocationListener {
 
     private fun maybeAttachWidget() {
         val prefs = com.bydmate.app.ui.widget.WidgetPreferences(this)
-        if (prefs.isEnabled() && android.provider.Settings.canDrawOverlays(this)) {
+        if ((prefs.isEnabled() || prefs.isStandalonePanelEnabled()) &&
+            android.provider.Settings.canDrawOverlays(this)
+        ) {
             // ActivityLifecycleCallbacks detaches the widget when an Activity is resumed,
             // so calling attach unconditionally here is safe.
             com.bydmate.app.ui.widget.WidgetController.attach(this)

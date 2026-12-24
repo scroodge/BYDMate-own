@@ -164,9 +164,9 @@ object FidRegistry {
     const val FID_AC_TEMP_INSIDE = 1031798832
     /** Front windshield defrost state (dev 1000): 0 off, 1 on. Verified on `way` 2026-11-14. */
     const val FID_AC_FRONT_DEFROST_STATE = 1077936150
-    /** Front wiper overhaul/service state (dev 1023): firmware candidate, not yet tested on a car. */
+    /** Front wiper overhaul/service state (dev 1023): 1 open/service, 2 closed. Verified on `way` 2026-12-23. */
     const val FID_WIPER_SERVICE_STATE = 1196425244
-    /** Feature-present flag for front wiper overhaul (dev 1023): firmware candidate. */
+    /** Feature-present flag for front wiper overhaul (dev 1023): read back on `way` 2026-12-23. */
     const val FID_HAS_WIPER_SERVICE = -951058404
     /** Driver seatbelt, same enum as di+. `Instrument.INSTRUMENT_DD_MAIN_SAFETYBELT_STATE`. */
     const val FID_SEATBELT_FL = 692060184
