@@ -59,6 +59,10 @@ import javax.inject.Inject
 
 private const val DIAG_TAG = "AutoserviceDiag"
 
+/** DLINK5 autoservice read-back can lag ~1–2 s behind the accepted write; poll without resending. */
+private const val DIAG_READ_RETRY_ATTEMPTS = 4
+private const val DIAG_READ_RETRY_DELAY_MS = 300L
+
 /**
  * Represents the runtime status of the autoservice data channel.
  *
@@ -646,6 +650,11 @@ class SettingsViewModel @Inject constructor(
                     AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_SETTING, FidRegistry.FID_HAS_WIPER_SERVICE),
                     AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_GEARBOX, FidRegistry.FID_GEAR),
                     AutoserviceRead(FidRegistry.TX_GET_FLOAT, FidRegistry.DEV_SPEED, FidRegistry.FID_SPEED),
+                    AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_SETTING, FidRegistry.FID_INTERIOR_LIGHT_STATE),
+                    AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_SETTING, FidRegistry.FID_INTERIOR_LIGHT_DOOR_STATE),
+                    AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_LIGHT, FidRegistry.FID_LEFT_MIDDLE_INSIDE_LIGHT_STATE),
+                    AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_LIGHT, FidRegistry.FID_RIGHT_MIDDLE_INSIDE_LIGHT_STATE),
+                    AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_LIGHT, FidRegistry.FID_MIDDLE_INSIDE_LIGHT_FLAG),
                 )
                 val values = runCatching { adbOnDeviceClient.execAutoserviceReads(reads) }.getOrNull()
                 if (values == null) {
@@ -653,7 +662,9 @@ class SettingsViewModel @Inject constructor(
                 } else {
                     fun raw(index: Int): String = values.getOrNull(index)?.toString() ?: "null"
                     "ПРОВЕРКА СОСТОЯНИЯ: обдув_лобового=${raw(0)} сервис_дворников=${raw(1)} " +
-                        "wiper_feature=${raw(2)} передача=${raw(3)} скорость_кмч=${formatSpeed(values.getOrNull(4))}"
+                        "wiper_feature=${raw(2)} передача=${raw(3)} скорость_кмч=${formatSpeed(values.getOrNull(4))} " +
+                        "свет_салона=${raw(5)} свет_двери=${raw(6)} левый_плафон=${raw(7)} " +
+                        "правый_плафон=${raw(8)} флаг_плафона=${raw(9)}"
                 }
             }
             Log.i(DIAG_TAG, line)
@@ -662,6 +673,74 @@ class SettingsViewModel @Inject constructor(
                     adbStatus = if (connected) AdbStatus.CONNECTED else state.adbStatus,
                     autoserviceDiagnosticRunning = false,
                     autoserviceDiagnosticLog = (listOf(line) + state.autoserviceDiagnosticLog).take(64),
+                )
+            }
+        }
+    }
+
+    /**
+     * Native-UI light investigation: clears all logcat buffers through the shell-uid ADB so
+     * the next capture contains only the action performed in BYD's own tablet UI.
+     */
+    fun clearSystemLogForNativeLight() {
+        if (_uiState.value.autoserviceDiagnosticRunning) return
+        _uiState.update { it.copy(autoserviceDiagnosticRunning = true) }
+        viewModelScope.launch {
+            ensureDiagnosticLogRecording()
+            val connected = ensureDiagnosticAdb()
+            val ok = connected && runCatching { adbOnDeviceClient.clearSystemLogBuffers() }.getOrDefault(false)
+            val line = when {
+                !connected -> "SYSLOG: ADB не подключён"
+                ok -> "SYSLOG: очищено; нажмите кнопку плафонов в штатном планшете, затем «СНЯТЬ ЛОГ»"
+                else -> "SYSLOG: не удалось очистить системный лог"
+            }
+            Log.i(DIAG_TAG, line)
+            _uiState.update { state ->
+                state.copy(
+                    adbStatus = if (connected) AdbStatus.CONNECTED else state.adbStatus,
+                    autoserviceDiagnosticRunning = false,
+                    autoserviceDiagnosticLog = (listOf(line) + state.autoserviceDiagnosticLog).take(160),
+                )
+            }
+        }
+    }
+
+    /**
+     * Native-UI light investigation: grabs BYD framework log lines (featureID/events) written
+     * since the last clear, so the fid used by the tablet's own lamp control can be identified.
+     */
+    fun captureSystemLogForNativeLight() {
+        if (_uiState.value.autoserviceDiagnosticRunning) return
+        _uiState.update { it.copy(autoserviceDiagnosticRunning = true) }
+        viewModelScope.launch {
+            ensureDiagnosticLogRecording()
+            val connected = ensureDiagnosticAdb()
+            val raw = if (connected) {
+                runCatching { adbOnDeviceClient.captureBydSystemLog() }.getOrNull()
+            } else {
+                null
+            }
+            val lines = raw.orEmpty().lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .take(90)
+                .toList()
+            val header = when {
+                !connected -> "SYSLOG: ADB не подключён"
+                raw == null -> "SYSLOG: нет ответа ADB"
+                else -> "SYSLOG: строк BYD=${lines.size}"
+            }
+            Log.i(DIAG_TAG, header)
+            lines.forEachIndexed { index, text ->
+                Log.i(DIAG_TAG, "BYDLOG[${index + 1}] ${text.take(400)}")
+            }
+            val entry = listOf(header) +
+                lines.mapIndexed { index, text -> "BYDLOG[${index + 1}] ${text.take(400)}" }
+            _uiState.update { state ->
+                state.copy(
+                    adbStatus = if (connected) AdbStatus.CONNECTED else state.adbStatus,
+                    autoserviceDiagnosticRunning = false,
+                    autoserviceDiagnosticLog = (entry + state.autoserviceDiagnosticLog).take(160),
                 )
             }
         }
@@ -730,13 +809,32 @@ class SettingsViewModel @Inject constructor(
         } else {
             null
         }
+        if (connected && result != null && result.accepted && result.verified == false) {
+            val read = action.readBack
+            val expected = action.expectedReadBack
+            if (read != null && expected != null) {
+                var observed = result.observedValue
+                repeat(DIAG_READ_RETRY_ATTEMPTS) { attempt ->
+                    delay(DIAG_READ_RETRY_DELAY_MS)
+                    val fresh = runCatching {
+                        adbOnDeviceClient.execAutoserviceReads(listOf(read))
+                    }.getOrNull()?.firstOrNull()
+                    if (fresh != null) observed = fresh
+                    if (fresh == expected) {
+                        return "${action.name}: OK, read-back=$fresh (после задержки " +
+                            "${(attempt + 1) * DIAG_READ_RETRY_DELAY_MS} мс)"
+                    }
+                }
+                return "${action.name}: запись принята, read-back=$observed — НЕ СОВПАЛ (после повторов)"
+            }
+        }
         return when {
             !connected -> "${action.name}: ADB не подключён"
             result == null -> "${action.name}: нет ответа autoservice"
             !result.accepted -> "${action.name}: Binder отклонил запись — ${result.refusedReply ?: "нет ответа"}"
             result.verified == true -> "${action.name}: OK, read-back=${result.observedValue}"
             result.verified == false -> "${action.name}: запись принята, read-back=${result.observedValue} — НЕ СОВПАЛ"
-            else -> "${action.name}: запись принята; read-back отсутствует"
+            else -> "${action.name}: запись принята; read-back отсутствует (недоступен или не задан)"
         }
     }
 

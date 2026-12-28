@@ -311,6 +311,8 @@ fun GatewayScreen(
             onAction = viewModel::runAutoserviceDiagnostic,
             onScenario = viewModel::runWiperDefrostScenario,
             onCheck = viewModel::runAutoserviceStateCheck,
+            onClearSystemLog = viewModel::clearSystemLogForNativeLight,
+            onCaptureSystemLog = viewModel::captureSystemLogForNativeLight,
             onClear = viewModel::clearAutoserviceDiagnosticLog,
         )
     }
@@ -1715,8 +1717,8 @@ private fun CloudDiagnosticsCard(
  * Temporary, car-side verification UI for a fixed set of autoservice writes.
  * It deliberately exposes no editable fid, value, or shell input. Results are additionally
  * emitted to logcat with the `AUTOSERVICE_DIAG` marker by AdbOnDeviceClient.
- * Commands already verified on DiLink 3 (`way`) are folded into an accordion; only the
- * commands still to be checked on DLINK5 stay visible.
+ * Only commands that still need a DLINK5 test stay unfolded; commands confirmed on DLINK5
+ * or on DiLink 3 (`way`) live in collapsed accordions.
  */
 @Composable
 private fun DirectAutoserviceDiagnosticsCard(
@@ -1725,94 +1727,171 @@ private fun DirectAutoserviceDiagnosticsCard(
     onAction: (AutoserviceActuation) -> Unit,
     onScenario: (Boolean) -> Unit,
     onCheck: () -> Unit,
+    onClearSystemLog: () -> Unit,
+    onCaptureSystemLog: () -> Unit,
     onClear: () -> Unit,
 ) {
     val context = LocalContext.current
     val isRecording by LogRecorder.isRecording.collectAsStateWithLifecycle()
     val hasLog = isRecording || LogRecorder.hasLog(context)
     var verifiedExpanded by rememberSaveable { mutableStateOf(false) }
+    var dlink5Expanded by rememberSaveable { mutableStateOf(false) }
 
     GatewayCard {
         Text("Проверка прямых команд", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(
             "Временно: команды идут напрямую в autoservice через on-device ADB, минуя di+. " +
-                "Ниже оставлены только команды, которые ещё нужно проверить на DLINK5. " +
-                "Сначала проверьте на стоящей машине (P). В движении — только на закрытой площадке " +
-                "и с пассажиром, который нажимает кнопки. После каждого нажатия проверьте результат на автомобиле.",
+                "Ниже открыты только команды, которые ещё нужно проверить на DLINK5 (сейчас — плафоны салона). " +
+                "Команды, уже подтверждённые на DLINK5 или на way, свёрнуты в аккордеоны. " +
+                "Сначала проверьте на стоящей машине (P). После каждого нажатия проверьте результат на автомобиле.",
             color = AccentOrange,
             fontSize = 12.sp,
             lineHeight = 17.sp,
         )
         DirectCallbackRow(
             title = "Проверка без записи",
-            hint = "Прочитает текущее состояние обдува, сервиса дворников, передачи и скорости — удобно нажать до и после команды.",
+            hint = "Читает обдув лобового, сервис дворников, передачу, скорость, состояние света салона и плафонов — удобно нажать до и после команды.",
             actions = listOf("ПРОВЕРИТЬ СОСТОЯНИЕ" to onCheck),
+            running = running,
+        )
+        Text("Команда штатного планшета", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(
+            "Нажмите «ОЧИСТИТЬ ЛОГ», затем включите и выключите плафоны в ШТАТНОМ интерфейсе планшета " +
+                "(не в Mate), затем «СНЯТЬ ЛОГ». В результаты попадут строки BYD (featureID/события) — " +
+                "по ним видно, какой fid использует родная кнопка.",
+            color = AccentOrange,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+        )
+        DirectCallbackRow(
+            title = "Системный лог планшета",
+            actions = listOf("ОЧИСТИТЬ" to onClearSystemLog, "СНЯТЬ" to onCaptureSystemLog),
             running = running,
         )
         Text("Проверить на DLINK5", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         DirectControlRow(
-            title = "Плафоны салона",
-            hint = "1023/1330643002: 2 — включить, 1 — выключить, read-back нет. На way (DiLink 3) работает; " +
-                "на DLINK5 пользователь сообщает, что плафоны не зажигаются — проверьте визуально ВКЛ и ВЫКЛ.",
+            title = "Плафоны салона (основная команда)",
+            hint = "1023/1330643002: 1 — выключить, 2 — включить. На way работает. На DLINK5 (Yuan Up, 0.6.8a): " +
+                "read-back 1023/1121976365 читается и остаётся 0 после ВКЛ и ВЫКЛ — машина игнорирует команду. " +
+                "Основная команда на DLINK5 не работает; проверьте кандидатов ниже, нажимая «ПРОВЕРИТЬ СОСТОЯНИЕ» до и после.",
             actions = listOf("ВЫКЛ" to AutoserviceActuation.INTERIOR_LIGHT_OFF, "ВКЛ" to AutoserviceActuation.INTERIOR_LIGHT_ON),
             running = running,
             onAction = onAction,
         )
         DirectControlRow(
-            title = "ДХО",
-            hint = "1004/1125122118: 1 — вкл, 2 — выкл; read-back 985661476. На DLINK5 после «ВЫКЛ» read-back остался 1 — проверьте физически оба состояния.",
-            actions = listOf("ВЫКЛ" to AutoserviceActuation.DRL_OFF, "ВКЛ" to AutoserviceActuation.DRL_ON),
+            title = "Плафоны: авто-свет по дверям",
+            hint = "1023/1330643000 (SET_INSIDE_LIGHT_DOOR_STATE_SET, «Auto Interior Lights»): значения 0, 1, 2; " +
+                "read-back 1023/1121976363. Посмотрите, что меняется на экране и в салоне.",
+            actions = listOf(
+                "0" to AutoserviceActuation.INTERIOR_LIGHT_DOOR_0,
+                "1" to AutoserviceActuation.INTERIOR_LIGHT_DOOR_1,
+                "2" to AutoserviceActuation.INTERIOR_LIGHT_DOOR_2,
+            ),
             running = running,
             onAction = onAction,
         )
         DirectControlRow(
-            title = "Лобовое стекло: обдув/подогрев",
-            hint = "autoservice 1000/501219362, read-back 1077936150. На way проверено, на DLINK5 — нет.",
-            actions = listOf("ВЫКЛ" to AutoserviceActuation.AC_FRONT_DEFROST_OFF, "ВКЛ" to AutoserviceActuation.AC_FRONT_DEFROST_ON),
+            title = "Левый средний плафон",
+            hint = "1004/1082130450 (LIGHT_LEFT_MIDDLE_INSIDE_LIGHT_STATUS_SET): запись 1 или 2; " +
+                "read-back 1004/1005584392.",
+            actions = listOf(
+                "1" to AutoserviceActuation.LEFT_MIDDLE_INSIDE_LIGHT_ON,
+                "2" to AutoserviceActuation.LEFT_MIDDLE_INSIDE_LIGHT_OFF,
+            ),
             running = running,
             onAction = onAction,
         )
         DirectControlRow(
-            title = "Сервис дворников (передние)",
-            hint = "1023/1330642972, read-back 1196425244. На way 23.12 включение проверено (1 — сервис); выключение — 2 (CLOSE). Значение 0 Binder отклоняет. На DLINK5 ещё не проверено.",
-            actions = listOf("ВЫКЛ" to AutoserviceActuation.WIPER_SERVICE_OFF, "ВКЛ" to AutoserviceActuation.WIPER_SERVICE_ON),
+            title = "Правый средний плафон",
+            hint = "1004/1082130453 (LIGHT_RIGHT_MIDDLE_INSIDE_LIGHT_STATUS_SET): запись 1 или 2; " +
+                "read-back 1004/1040187400.",
+            actions = listOf(
+                "1" to AutoserviceActuation.RIGHT_MIDDLE_INSIDE_LIGHT_ON,
+                "2" to AutoserviceActuation.RIGHT_MIDDLE_INSIDE_LIGHT_OFF,
+            ),
             running = running,
             onAction = onAction,
         )
-        DirectCallbackRow(
-            title = "Сценарий одной кнопкой",
-            hint = "Кнопка как в запросе: дворники в сервисный режим + обдув лобового. Сначала проверьте обе команды по отдельности.",
-            actions = listOf("ОБА ВКЛ" to { onScenario(true) }, "ОБА ВЫКЛ" to { onScenario(false) }),
+        DirectControlRow(
+            title = "Запрос света салона",
+            hint = "1023/850436128 (SETTING_INTERIOR_LIGHT_REQUEST_COMMAND_SET): значения 1 и 2; read-back нет. " +
+                "Значение из таблицы сигналов, назначение неизвестно — последний кандидат.",
+            actions = listOf(
+                "1" to AutoserviceActuation.INTERIOR_LIGHT_REQUEST_1,
+                "2" to AutoserviceActuation.INTERIOR_LIGHT_REQUEST_2,
+            ),
             running = running,
+            onAction = onAction,
         )
-        DirectVerifiedAccordion(
+        DirectAccordion(
+            title = "Проверено на DLINK5 (24.12)",
+            subtitle = "Read-back этих команд на DLINK5 подтверждён (иногда с задержкой ~1–2 с — диагностика теперь " +
+                "повторяет чтение). Разверните, если нужно перепроверить или посмотреть физический эффект.",
+            expanded = dlink5Expanded,
+            onToggle = { dlink5Expanded = !dlink5Expanded },
+        ) {
+            DirectControlRow(
+                title = "ДХО",
+                hint = "1004/1125122118: 1 — вкл, 2 — выкл; read-back 985661476. На DLINK5 read-back 1↔2 подтверждён " +
+                    "(с задержкой), на way тоже работает.",
+                actions = listOf("ВЫКЛ" to AutoserviceActuation.DRL_OFF, "ВКЛ" to AutoserviceActuation.DRL_ON),
+                running = running,
+                onAction = onAction,
+            )
+            DirectControlRow(
+                title = "Лобовое стекло: обдув/подогрев",
+                hint = "1000/501219362, read-back 1077936150. На DLINK5 24.12 read-back 0↔1 подтверждён с задержкой; " +
+                    "на way проверено визуально.",
+                actions = listOf("ВЫКЛ" to AutoserviceActuation.AC_FRONT_DEFROST_OFF, "ВКЛ" to AutoserviceActuation.AC_FRONT_DEFROST_ON),
+                running = running,
+                onAction = onAction,
+            )
+            DirectControlRow(
+                title = "Сервис дворников (передние)",
+                hint = "1023/1330642972: 1 — сервис, 2 — парковка; read-back 1196425244. На DLINK5 read-back 1/2 " +
+                    "подтверждён, wiper_feature=2; на way включение проверено визуально.",
+                actions = listOf("ВЫКЛ" to AutoserviceActuation.WIPER_SERVICE_OFF, "ВКЛ" to AutoserviceActuation.WIPER_SERVICE_ON),
+                running = running,
+                onAction = onAction,
+            )
+            DirectCallbackRow(
+                title = "Сценарий одной кнопкой",
+                hint = "Дворники в сервисный режим + обдув лобового. На DLINK5 обе команды читаются обратно (с задержкой).",
+                actions = listOf("ОБА ВКЛ" to { onScenario(true) }, "ОБА ВЫКЛ" to { onScenario(false) }),
+                running = running,
+            )
+            DirectControlRow(
+                title = "Рециркуляция",
+                hint = "1000/501219355, read-back 1077936148. На DLINK5 24.12 read-back 0↔1 подтверждён.",
+                actions = listOf("НАРУЖНЫЙ" to AutoserviceActuation.AC_RECIRCULATION_FRESH, "ВНУТРЕННИЙ" to AutoserviceActuation.AC_RECIRCULATION_INTERNAL),
+                running = running,
+                onAction = onAction,
+            )
+            DirectControlRow(
+                title = "Режим климата",
+                hint = "1000/501219352, read-back 1077936146. На DLINK5 24.12 при выключенном климате после «РУЧНОЙ» " +
+                    "read-back остался 0 — проверьте с включённым климатом.",
+                actions = listOf("РУЧНОЙ" to AutoserviceActuation.AC_MANUAL, "AUTO" to AutoserviceActuation.AC_AUTO),
+                running = running,
+                onAction = onAction,
+            )
+            DirectControlRow(
+                title = "Заднее стекло",
+                hint = "1000/501219357: 1 — вкл, 0 — выкл; read-back нет. На DLINK5 запись принята, физический эффект нужно смотреть глазами.",
+                actions = listOf("ВЫКЛ" to AutoserviceActuation.AC_REAR_DEFROST_OFF, "ВКЛ" to AutoserviceActuation.AC_REAR_DEFROST_ON),
+                running = running,
+                onAction = onAction,
+            )
+        }
+        DirectAccordion(
             title = "Проверено на DiLink 3 (way)",
-            subtitle = "Эти команды уже подтверждены на way; разверните, только если нужно перепроверить их на DLINK5.",
+            subtitle = "Эти команды подтверждены на way; на DLINK5 не проверялись или не установлены.",
             expanded = verifiedExpanded,
             onToggle = { verifiedExpanded = !verifiedExpanded },
         ) {
             DirectControlRow(
                 title = "Климат",
                 actions = listOf("ВЫКЛ" to AutoserviceActuation.AC_POWER_OFF, "ВКЛ" to AutoserviceActuation.AC_POWER_ON),
-                running = running,
-                onAction = onAction,
-            )
-            DirectControlRow(
-                title = "Режим климата",
-                actions = listOf("РУЧНОЙ" to AutoserviceActuation.AC_MANUAL, "AUTO" to AutoserviceActuation.AC_AUTO),
-                running = running,
-                onAction = onAction,
-            )
-            DirectControlRow(
-                title = "Рециркуляция",
-                actions = listOf("НАРУЖНЫЙ" to AutoserviceActuation.AC_RECIRCULATION_FRESH, "ВНУТРЕННИЙ" to AutoserviceActuation.AC_RECIRCULATION_INTERNAL),
-                running = running,
-                onAction = onAction,
-            )
-            DirectControlRow(
-                title = "Заднее стекло",
-                hint = "Проверено на way: 1/0 принято, включение/выключение видно; read-back нет.",
-                actions = listOf("ВЫКЛ" to AutoserviceActuation.AC_REAR_DEFROST_OFF, "ВКЛ" to AutoserviceActuation.AC_REAR_DEFROST_ON),
                 running = running,
                 onAction = onAction,
             )
@@ -1837,8 +1916,8 @@ private fun DirectAutoserviceDiagnosticsCard(
                 onAction = onAction,
             )
             Text(
-                "Вентиляция сидений — подтверждена владельцем на машине с вентиляцией; на way не установлена. " +
-                    "Нажмите каждую кнопку, посмотрите на сиденье и пришлите строки из «Результаты этого запуска».",
+                "Вентиляция сидений подтверждена владельцем на машине с вентиляцией; на way и на Yuan Up DLINK5 " +
+                    "read-back 65535 (не установлена). Кнопки оставлены для других машин.",
                 color = AccentOrange,
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
@@ -1962,9 +2041,9 @@ private fun DirectAutoserviceDiagnosticsCard(
     }
 }
 
-/** Collapsible header for commands already verified on DiLink 3; hidden by default. */
+/** Collapsible section for commands that no longer need to be visible on the test page. */
 @Composable
-private fun DirectVerifiedAccordion(
+private fun DirectAccordion(
     title: String,
     subtitle: String,
     expanded: Boolean,

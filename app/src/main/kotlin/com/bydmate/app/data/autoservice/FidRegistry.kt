@@ -174,4 +174,15 @@ object FidRegistry {
     const val FID_LOCK_FL = 1081081864
     /** Low beam, 0=OFF 1=ON. `Light.LIGHT_LOW_BEAM_LIGHT`. */
     const val FID_LIGHT_LOW = 950009866
+
+    // === Interior-light candidates (DLINK5 investigation 2026-12-24) ===
+    /** Interior light state (dev 1023): 1 off, 2 on per Leopard 5 notes; `way` returns -10011. */
+    const val FID_INTERIOR_LIGHT_STATE = 1121976365
+    /** Door-triggered ("Auto Interior Lights") state (dev 1023): 0..2. */
+    const val FID_INTERIOR_LIGHT_DOOR_STATE = 1121976363
+    /** Left/right middle inside light status (dev 1004), from the BYD feature table. */
+    const val FID_LEFT_MIDDLE_INSIDE_LIGHT_STATE = 1005584392
+    const val FID_RIGHT_MIDDLE_INSIDE_LIGHT_STATE = 1040187400
+    /** Middle inside light flag (dev 1004), read-only probe. */
+    const val FID_MIDDLE_INSIDE_LIGHT_FLAG = 1005584408
 }

@@ -476,6 +476,95 @@ class AdbOnDeviceClientTest {
     }
 
     @Test
+    fun `interior light on writes fixed fid and reads cabin state back`() = runTest {
+        val write = "service call autoservice 6 i32 1023 i32 1330643002 i32 2"
+        val read = "service call autoservice 5 i32 1023 i32 1121976365"
+        val client = newClient(FakeProtocol(execResponses = mapOf(
+            write to "Result: Parcel(00000001)",
+            read to "Result: Parcel(00000000 00000002   '........')",
+        )))
+        client.connect()
+
+        val result = client.executeAutoserviceActuation(AutoserviceActuation.INTERIOR_LIGHT_ON)
+
+        assertEquals(AutoserviceActuationResult(true, true, 2), result)
+    }
+
+    @Test
+    fun `interior light state read refused is reported as unavailable read back`() = runTest {
+        val write = "service call autoservice 6 i32 1023 i32 1330643002 i32 1"
+        val read = "service call autoservice 5 i32 1023 i32 1121976365"
+        val client = newClient(FakeProtocol(execResponses = mapOf(
+            write to "Result: Parcel(00000001)",
+            read to "Result: Parcel(ffffd8e5    '........')",
+        )))
+        client.connect()
+
+        val result = client.executeAutoserviceActuation(AutoserviceActuation.INTERIOR_LIGHT_OFF)
+
+        assertEquals(AutoserviceActuationResult(true, null), result)
+    }
+
+    @Test
+    fun `interior light door mode candidate writes fixed fid and reads back`() = runTest {
+        val write = "service call autoservice 6 i32 1023 i32 1330643000 i32 1"
+        val read = "service call autoservice 5 i32 1023 i32 1121976363"
+        val fake = FakeProtocol(execResponses = mapOf(
+            write to "Result: Parcel(00000001)",
+            read to "Result: Parcel(00000000 00000001   '........')",
+        ))
+        val client = newClient(fake)
+        client.connect()
+
+        val result = client.executeAutoserviceActuation(AutoserviceActuation.INTERIOR_LIGHT_DOOR_1)
+
+        assertEquals(AutoserviceActuationResult(true, true, 1), result)
+        assertEquals(listOf(write, read), fake.execCalls)
+    }
+
+    @Test
+    fun `left middle inside light candidate writes light device fid and reads back`() = runTest {
+        val write = "service call autoservice 6 i32 1004 i32 1082130450 i32 1"
+        val read = "service call autoservice 5 i32 1004 i32 1005584392"
+        val fake = FakeProtocol(execResponses = mapOf(
+            write to "Result: Parcel(00000001)",
+            read to "Result: Parcel(00000000 00000001   '........')",
+        ))
+        val client = newClient(fake)
+        client.connect()
+
+        val result = client.executeAutoserviceActuation(AutoserviceActuation.LEFT_MIDDLE_INSIDE_LIGHT_ON)
+
+        assertEquals(AutoserviceActuationResult(true, true, 1), result)
+        assertEquals(listOf(write, read), fake.execCalls)
+    }
+
+    @Test
+    fun `system log clear and capture use fixed shell pipelines`() = runTest {
+        val fake = FakeProtocol(execHandler = { cmd ->
+            when {
+                cmd == "logcat -b all -c" -> ""
+                cmd.startsWith("logcat -d -b all -v time | grep -iE") ->
+                    "12-25 09:00:00.000 D/BYDAutoSettingDevice: set featureID is 0x4f50003a value = 2"
+                else -> null
+            }
+        })
+        val client = newClient(fake)
+        client.connect()
+
+        assertTrue(client.clearSystemLogBuffers())
+        val captured = client.captureBydSystemLog()
+
+        assertEquals(
+            "12-25 09:00:00.000 D/BYDAutoSettingDevice: set featureID is 0x4f50003a value = 2",
+            captured,
+        )
+        assertEquals(2, fake.execCalls.size)
+        assertEquals("logcat -b all -c", fake.execCalls[0])
+        assertTrue(fake.execCalls[1].startsWith("logcat -d -b all -v time | grep -iE"))
+    }
+
+    @Test
     fun `exec disconnected returns null`() = runTest {
         val client = newClient(FakeProtocol(connectResult = false))
         // Note: not calling connect() — protocol field stays null.

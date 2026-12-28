@@ -150,8 +150,8 @@ user confirmed it on the car's screen or physically.
 | Driver seat heat | 1023 | `1125122068` | 1 off · 2 level 1 · 3 level 2 | `1335885835` | read-back 1→2→3→1, both levels seen |
 | Passenger seat heat | 1023 | `1125122076` | 1 off · 2 level 1 · 3 level 2 | `1335885843` | read-back 1→2→3→1, level 2 seen |
 | Passenger temp | 1000 | `501219376` | °C 17–33 | `1077936176` | 2026-11-14 read-back 24→22→24; **no visible effect on `way`** (single-zone climate) |
-| Front defrost | 1000 | `501219362` | 0 off · 1 on | `1077936150` | 2026-11-14 read-back 0→1→0, seen; car sets airflow 5 + fan 5 on its own, airflow back to 4 on off |
-| Rear defrost | 1000 | `501219357` | 0 off · 1 on | — | 2026-11-14 accepted, on/off seen; **no read-back** |
+| Front defrost | 1000 | `501219362` | 0 off · 1 on | `1077936150` | 2026-11-14 read-back 0→1→0, seen; car sets airflow 5 + fan 5 on its own, airflow back to 4 on off. **DLINK5 2026-12-24:** read-back 0↔1 confirmed, but it can lag ~1–2 s after the write — poll the read-back instead of trusting the first read |
+| Rear defrost | 1000 | `501219357` | 0 off · 1 on | — | 2026-11-14 accepted, on/off seen; **no read-back**. DLINK5 2026-12-24: accepted, physical effect not confirmed |
 | Airflow mode | 1000 | `501219336` | 1 face · 2 face+foot · 3 foot · 4 foot+defrost · 5 defrost · 6 face+foot+defrost · 7 face+defrost | `1077936152` | 2026-11-14 read-back 4→1→3→4; 1 and 3 seen; clears AUTO |
 | Compressor (A/C) | 1000 | `501219344` | 0 off · 1 on | `1077936137` | 2026-11-14 read-back 1→0→1, A/C key seen; turns on by itself with AC power |
 | Max cooling | 1000 | `1337983004` | 0 off · 1 on | `1314914324` | 2026-11-14 read-back 0→1→0, seen; on: car sets 17 °C, fan 7, recirc; off: restores 24 °C, fan 3, fresh |
@@ -160,10 +160,10 @@ user confirmed it on the car's screen or physically.
 | Auto air clean (setting) | 1000 | `1337982992` | 1 on · 2 off | `1301291046` | 2026-11-14 write 0 accepted but read stayed 1; write 2 → read 2; restored 1. Screen state not confirmed |
 | Close windows on lock (setting) | 1023 | `1311768646` | 0 off · 1 on | `1222639648` | 2026-11-14 read-back 0→1→0, toggle seen in settings |
 | Smart welcome light (setting) | 1023 | `1330643013` | 1 on · 2 off | `1011875848` | 2026-11-14 write 0 accepted, read stayed 1; 2 → read 2, toggle off seen; restored 1 |
-| Interior light | 1023 | `1330643002` | 1 off · 2 on | — | 2026-11-14 accepted; 2 → light on, 1 → off, seen; **no read-back**. Used by the widget quick-controls «Плафоны» button; the widget keeps the optimistic state because there is nothing to read back. |
+| Interior light | 1023 | `1330643002` | 1 off · 2 on | `1121976365` (DLINK5; `way` returns -10011) | 2026-11-14 on `way` accepted; 2 → light on, 1 → off, seen. **DLINK5 2026-12-24 (Yuan Up):** writes accepted, but read-back `1023/1121976365` reads **0** after both 1 and 2 (0.6.8a run 22:27) — the car ignores the command and no lamp turns on. Not wired into the widget on DLINK5. Read-back added from Leopard 5 notes; refused read is reported as unavailable. Keep active only where visibly proven |
 | Media mute | 1002 | `1309024272` | 0 / 1 | `1108344846` | 2026-11-14 read-back 0→1→0, mute seen |
 | Media volume | 1002 | `1309020176` | 0–100 | `1108344840` | 2026-11-14 read-back 1→5→1 |
-| DRL | 1004 | `1125122118` | 1 on · 2 off | `985661476` | direct read returned **2** (off) on `way`, 2026-11-14; Di+ uses the same `getDayTimeLightState()` path |
+| DRL | 1004 | `1125122118` | 1 on · 2 off | `985661476` | direct read returned **2** (off) on `way`, 2026-11-14; Di+ uses the same `getDayTimeLightState()` path. **DLINK5 2026-12-24:** read-back 1↔2 confirmed; the first read can be stale by one command — poll before declaring a mismatch |
 | Window LF (driver) | 1001 | `1125122104` | 1 open full · 2 close · 3 stop · 4 half · 5 vent | `947912728` (%) | vent → 9 %, close → 0 %; 2026-11-14 ignition on: 4 → 43 % in ~2 s, 1 → 98 % in ~2 s, 3 during travel stops it |
 | Window RF | 1001 | `1125122107` | same | `1267728400` (%) | vent → 9 %, close → 0 % |
 | Window LR | 1001 | `1125122112` | same | `947912736` (%) | vent → 11 %, close → 0 % |
@@ -204,6 +204,62 @@ How these map to today's di+ commands:
   (target 25 %). Implementable in the daemon; not in code yet.
 - `ac_temp_step` / `fan_speed_step` have no direct equivalent either: to step, read the
   current value and write it ±1.
+
+## DLINK5 on-car diagnostic acceptance, 2026-12-24
+
+Diagnostic `mate=0.6.8 (351)` from `BYD Yuan Up 25`, `DiLink5.0` (Android 12, sdk 32,
+`carType=255`, CANFD). The car was stationary in P (`gear=1`, `speed=0`).
+
+General finding: **autoservice read-back on DLINK5 lags the accepted write by roughly
+1–2 seconds.** The first read after a write can still return the previous value; the
+same write is usually visible on a read 0.3–1 s later. The diagnostic page now polls
+the read-back up to 4 × 300 ms without resending the write.
+
+| Control | Result on DLINK5 (`2026-12-24`) |
+|---|---|
+| DRL (`1004/1125122118`, read-back `985661476`) | Passed with polling: 1↔2 confirmed. Several first reads were stale (`DRL_ON` read 2, `DRL_OFF` read 1); repeated reads matched. |
+| Front defrost (`1000/501219362`, read-back `1077936150`) | Passed with polling: 0↔1 confirmed. First read after a write alternated to the previous state (ON→0, OFF→1); a later read matched. |
+| Wiper service (`1023/1330642972`, read-back `1196425244`) | Passed: read-back 1 (service) and 2 (park) confirmed; `FID_HAS_WIPER_SERVICE` = 2. One `WIPER_SERVICE_ON` read was stale (2); repeated ON later read 1. |
+| Recirculation (`1000/501219355`, read-back `1077936148`) | Passed: 0↔1 confirmed immediately. |
+| AC control mode (`1000/501219352`, read-back `1077936146`) | `AC_AUTO` (0) read 0; `AC_MANUAL` (1) read back 0 while the climate was off — not verified on DLINK5 yet. |
+| Rear defrost (`1000/501219357`) | Accepted (`Parcel(00000001)`), no read-back; physical effect not confirmed. |
+| Interior light (`1023/1330643002`) | Accepted for both 1 and 2, and repeated presses produce identical results; the owner reports no lamp turns on on this car (source of the failed widget «Плафоны» test). A second run at 16:59 (AC on, doors closed, P) repeated ON/OFF/ON/OFF with the same result. **0.6.8a (22:27):** read-back `1023/1121976365` is readable on DLINK5 and stays **0** after both `INTERIOR_LIGHT_ON` and `INTERIOR_LIGHT_OFF` (expected 2/1, observed 0) — the head unit ignores the command entirely, not just the output. Candidates were tested in the 22:30 run (table below). |
+| Seat ventilation (`1023/1125122064`, `1125122072`, read-backs `1335885832`, `1335885840`) | Read-back is `65535` (not fitted on Yuan Up). |
+| Door-triggered light mode (`1023/1330643000`, read-back `1121976363`) | **0 rejected** by Binder with `Parcel(ffffd8e2)` (-10014); **1 accepted, read-back 1; 2 accepted, read-back 2** (first read after 2 was stale 1, matched after 300 ms). State check at 22:30:45 read `свет_двери=2`. Physical effect not recorded in the log — needs tester description. |
+| Left/right middle inside light (`1004/1082130450` / `1082130453`) | Writes with 1 and 2 accepted (`Parcel(00000001)`), but read-backs `1004/1005584392` and `1004/1040187400` stay **65535** (not fitted / not readable); state check reads `левый_плафон=65535 правый_плафон=65535 флаг_плафона=65535`. Physical effect needs tester description. |
+| Interior light request (`1023/850436128`) | Values 1 and 2 accepted (`Parcel(00000001)`), no read-back. Physical effect needs tester description. |
+
+### DLINK5 interior-light candidates — results (0.6.8a, 2026-12-24 22:30)
+
+None of these is wired into the widget. Each is a fixed action in the diagnostic enum.
+
+| Control | dev | SET fid | Test values | Read fid | Result on DLINK5 |
+|---|---:|---:|---|---:|---|
+| Door-triggered light mode / "Auto Interior Lights" (`SET_INSIDE_LIGHT_DOOR_STATE_SET`) | 1023 | `1330643000` (`0x4f500038`) | 0, 1, 2 | `1121976363` (`0x42e0002b`) | 0 rejected (-10014); 1 → read-back 1; 2 → read-back 2. Physical effect to confirm |
+| Left middle inside light (`LIGHT_LEFT_MIDDLE_INSIDE_LIGHT_STATUS_SET`) | 1004 | `1082130450` (`0x40800012`) | 1, 2 | `1005584392` (`0x3bf00008`) | Accepted; read-back 65535. Physical effect to confirm |
+| Right middle inside light (`LIGHT_RIGHT_MIDDLE_INSIDE_LIGHT_STATUS_SET`) | 1004 | `1082130453` (`0x40800015`) | 1, 2 | `1040187400` (`0x3e000008`) | Accepted; read-back 65535. Physical effect to confirm |
+| Interior light request command (`SETTING_INTERIOR_LIGHT_REQUEST_COMMAND_SET`) | 1023 | `850436128` (`0x32b0a020`) | 1, 2 | — | Accepted; no read-back. Physical effect to confirm |
+| Middle inside light flag (read-only, state check) | 1004 | — | — | `1005584408` (`0x3bf00018`) | Reads 65535 |
+
+### Finding the native tablet's light command (2026-12-25)
+
+The owner confirms the interior lamps can be switched on from the tablet's own UI, while
+all fixed candidates above produce no light in Mate. To identify the fid the native UI
+writes (rather than guessing from names):
+
+1. In the diagnostic build 0.6.8c+ press «ОЧИСТИТЬ» in «Системный лог планшета».
+2. In BYD's native tablet UI turn the interior lamps on and off (not in Mate).
+3. Press «СНЯТЬ» and send the diagnostics. The `BYDLOG[...]` lines are a filtered
+   `logcat -d -b all -v time` dump taken through the on-device ADB shell (shell uid);
+   the app's own lines are excluded. Expect a framework write line such as
+   `AbsBYDAutoDevice: set featureID is …` and/or a state event such as
+   `BYDAutoSettingDevice: postEvent device_type: …, event_type =…, value = …`; the id
+   and value give the command to add next.
+
+The two log helpers are fixed shell pipelines in `AdbOnDeviceClient`, not caller-built
+commands: clear is `logcat -b all -c`; capture filters on `BYDAuto`, `featureID`,
+`InsideLight`, `light`/`lamp`, `CarProperty`, `CarSetting`, `DiCarServer`, `autoservice`
+and returns the last 90 matching lines.
 
 ## Candidates — found in firmware, not yet exercised (unverified on-car)
 
@@ -253,14 +309,16 @@ listed here.
 | Windows | Door micro-switch window lock | 1023 | `1311768640` | 0 / 1 | Preference; first read `1222639628`. |
 | Mirrors | Reverse mirror tilt mode | 1023 | `1312817180` | 0–3 | First read `1228931096`; the prior off-state probe reported this feature absent. |
 | Mirrors | Left / right mirror-tilt angle | 1023 | `1069547536` / `1069547538` | 0–8 | Local settings only; no verified read-back contract yet. |
-| Cabin | Door-triggered interior light | 1023 | `1330643000` | 0–2 | First read `1121976363`; semantics of 0/1/2 must be observed. |
+| Cabin | Door-triggered interior light / "Auto Interior Lights" | 1023 | `1330643000` | 0–2 (0 rejected on DLINK5) | Read `1121976363`; wrapper accepts 0/1/2. **DLINK5 2026-12-24 (0.6.8a):** 0 rejected (-10014), 1 → read 1, 2 → read 2. Physical effect to confirm |
 | Cabin | Interior ambient-light colour | 1023 | `1069547528` | 0–31 | Cosmetic local setting; first read `283586`. Do not remotely expose colour IDs until their mapping is observed. |
 | Cabin | Interior ambient-light brightness | 1023 | `1069547533` | 0–5 | Cosmetic local setting; first read `522414`. |
 | Cabin | Interior-light duration | 1023 | `1043333154` | wrapper range not recovered | Local setting; first read `960495637`. |
 | Seats | Driver-seat auto-return | 1023 | `1312817209` | 0 / 1 | First read `1228931088`; configuration only. |
 | Seats | Steering-position auto-return | 1023 | `1312817211` | 0 / 1 | First read `1228931106`; configuration only. |
 | Wipers | Automatic rain wiper | 1023 | `503316540` | 0–2 | First read `321912862`; no remote control, only a persistent preference. |
-| Wipers | Front wiper service/overhaul (DLINK5 test APK) | 1023 | `1330642972` (`0x4f50001c`) | 1 open/service · 2 close | From `BYDAutoSettingDevice.setWindscreenWiperOverhaulState`; read-back `1196425244` (`0x4750001c`), feature flag `-951058404` (`0xc750001c`). Firmware accepts only 1/2 (`WINDSCREEN_WIPER_OVERHAUL_OPEN=1`, `CLOSE=2`). **Tested on `way` 2026-12-23 (P):** `WIPER_SERVICE_ON` write 1 → read-back 1, physically confirmed working; write 0 for off rejected with `Parcel(ffffd8e2)` (-10014), so `WIPER_SERVICE_OFF` now uses 2 from the framework (on-car off direction still to confirm). **Not yet tested on DLINK5.** Exposed only in «Проверка команд», both individual and combined with front defrost. |
+| Wipers | Front wiper service/overhaul (DLINK5 test APK) | 1023 | `1330642972` (`0x4f50001c`) | 1 open/service · 2 close | From `BYDAutoSettingDevice.setWindscreenWiperOverhaulState`; read-back `1196425244` (`0x4750001c`), feature flag `-951058404` (`0xc750001c`). Firmware accepts only 1/2 (`WINDSCREEN_WIPER_OVERHAUL_OPEN=1`, `CLOSE=2`). **Tested on `way` 2026-12-23 (P):** `WIPER_SERVICE_ON` write 1 → read-back 1, physically confirmed working; write 0 for off rejected with `Parcel(ffffd8e2)` (-10014), so `WIPER_SERVICE_OFF` uses 2. **DLINK5 2026-12-24:** read-back 1↔2 confirmed (flag=2); one first read was stale. Exposed only in «Проверка команд», both individual and combined with front defrost. |
+| Lights | Left / right middle inside light status | 1004 | `1082130450` / `1082130453` | 1, 2 | Signals `LIGHT_LEFT_MIDDLE_INSIDE_LIGHT_STATUS_SET` / `..._RIGHT_...`; read `1005584392` / `1040187400`, flag `1005584408`. **DLINK5 2026-12-24 (0.6.8a):** writes 1/2 accepted, read-backs and flag read 65535 (not fitted / not readable); physical effect to confirm |
+| Lights | Interior light request command | 1023 | `850436128` | 1, 2 | `SETTING_INTERIOR_LIGHT_REQUEST_COMMAND_SET`; no read-back; value semantics unknown. **DLINK5 2026-12-24 (0.6.8a):** values 1/2 accepted; physical effect to confirm |
 | Lights | Headlamp height | 1023 | `1125122084` | 0–11 | First read `794524`; local adjustment only — never permit while driving. |
 | Air quality | PM2.5 system power | 1023 | `1330642964` | 0 / 1 | First read `1331691528`; the prior probe reported this feature absent. |
 | Air quality | PM2.5 mode | 1023 | `1330642962` | 0–3 | The framework reads legacy `42448`; establish a valid read-back path first. |

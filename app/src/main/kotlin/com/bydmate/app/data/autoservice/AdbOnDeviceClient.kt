@@ -275,10 +275,68 @@ enum class AutoserviceActuation(
         readBack = AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_LIGHT, FidRegistry.FID_DRL_STATE),
         expectedReadBack = 2,
     ),
-    /** Verified on car `way` 2026-11-14: 1 turns interior lights off, 2 on; no read-back. */
-    INTERIOR_LIGHT_OFF(dev = 1023, setFid = 1330643002, value = 1),
-    /** Verified on car `way` 2026-11-14: 2 turns interior lights (dome/plafonds) on, 1 off; no read-back. */
-    INTERIOR_LIGHT_ON(dev = 1023, setFid = 1330643002, value = 2),
+    /**
+     * Cabin light — verified on `way` (DiLink 3) 2026-11-14. The state fid is read on
+     * Leopard 5 (DiLink 5.1); `way` returns -10011, which is reported as read-back
+     * unavailable. On Yuan Up DLINK5 (2026-12-24) both values are accepted but the
+     * lamps do not light up, so this is not usable on DLINK5 yet.
+     */
+    INTERIOR_LIGHT_OFF(
+        dev = 1023, setFid = 1330643002, value = 1,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1023, FidRegistry.FID_INTERIOR_LIGHT_STATE),
+        expectedReadBack = 1,
+    ),
+    /** Verified on car `way` 2026-11-14: 2 turns interior lights on, 1 off. Not effective on DLINK5 (2026-12-24). */
+    INTERIOR_LIGHT_ON(
+        dev = 1023, setFid = 1330643002, value = 2,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1023, FidRegistry.FID_INTERIOR_LIGHT_STATE),
+        expectedReadBack = 2,
+    ),
+    /*
+     * DLINK5 interior-light candidates (test-only, fixed values). The signals table names
+     * SET_INSIDE_LIGHT_DOOR_STATE_SET (door-triggered / "Auto Interior Lights" mode),
+     * LIGHT_LEFT_MIDDLE_INSIDE_LIGHT_STATUS_SET and LIGHT_RIGHT_MIDDLE_INSIDE_LIGHT_STATUS_SET.
+     * Their value semantics are not confirmed on Yuan Up, so the test page exposes the raw
+     * values. None of these is wired into the widget until a candidate is proven.
+     */
+    INTERIOR_LIGHT_DOOR_0(
+        dev = 1023, setFid = 1330643000, value = 0,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1023, FidRegistry.FID_INTERIOR_LIGHT_DOOR_STATE),
+        expectedReadBack = 0,
+    ),
+    INTERIOR_LIGHT_DOOR_1(
+        dev = 1023, setFid = 1330643000, value = 1,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1023, FidRegistry.FID_INTERIOR_LIGHT_DOOR_STATE),
+        expectedReadBack = 1,
+    ),
+    INTERIOR_LIGHT_DOOR_2(
+        dev = 1023, setFid = 1330643000, value = 2,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, 1023, FidRegistry.FID_INTERIOR_LIGHT_DOOR_STATE),
+        expectedReadBack = 2,
+    ),
+    /** SETTING_INTERIOR_LIGHT_REQUEST_COMMAND_SET — value semantics unknown; two fixed probes. */
+    INTERIOR_LIGHT_REQUEST_1(dev = 1023, setFid = 850436128, value = 1),
+    INTERIOR_LIGHT_REQUEST_2(dev = 1023, setFid = 850436128, value = 2),
+    LEFT_MIDDLE_INSIDE_LIGHT_OFF(
+        dev = 1004, setFid = 1082130450, value = 2,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_LIGHT, FidRegistry.FID_LEFT_MIDDLE_INSIDE_LIGHT_STATE),
+        expectedReadBack = 2,
+    ),
+    LEFT_MIDDLE_INSIDE_LIGHT_ON(
+        dev = 1004, setFid = 1082130450, value = 1,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_LIGHT, FidRegistry.FID_LEFT_MIDDLE_INSIDE_LIGHT_STATE),
+        expectedReadBack = 1,
+    ),
+    RIGHT_MIDDLE_INSIDE_LIGHT_OFF(
+        dev = 1004, setFid = 1082130453, value = 2,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_LIGHT, FidRegistry.FID_RIGHT_MIDDLE_INSIDE_LIGHT_STATE),
+        expectedReadBack = 2,
+    ),
+    RIGHT_MIDDLE_INSIDE_LIGHT_ON(
+        dev = 1004, setFid = 1082130453, value = 1,
+        readBack = AutoserviceRead(FidRegistry.TX_GET_INT, FidRegistry.DEV_LIGHT, FidRegistry.FID_RIGHT_MIDDLE_INSIDE_LIGHT_STATE),
+        expectedReadBack = 1,
+    ),
     /*
      * Front wiper overhaul/service position from
      * `BYDAutoSettingDevice.setWindscreenWiperOverhaulState(area, state)`:
@@ -353,6 +411,17 @@ interface AdbOnDeviceClient {
      * path exists here; this is intentionally separate from the read-only [exec] boundary.
      */
     suspend fun executeAutoserviceActuation(action: AutoserviceActuation): AutoserviceActuationResult? = null
+    /**
+     * Diagnostic-only: clears system logcat buffers via the on-device ADB shell (fixed
+     * `logcat -b all -c`) so a following capture contains only the native action under test.
+     */
+    suspend fun clearSystemLogBuffers(): Boolean = false
+    /**
+     * Diagnostic-only: returns fixed-filter lines from all logcat buffers containing BYD
+     * framework feature/event logs (e.g. `AbsBYDAutoDevice: set featureID is ...`).
+     * Always runs the same fixed shell pipeline; no caller input reaches it.
+     */
+    suspend fun captureBydSystemLog(): String? = null
     /**
      * Reads the head-unit `screen_brightness` setting (0..255) via the app's ADB shell.
      * Only the fixed brightness day/night toggle below writes this setting; no caller input
@@ -547,6 +616,16 @@ class AdbOnDeviceClientImpl @Inject constructor(
                 )
             }
             val observed = PARCEL_INT_REGEX.find(raw)?.groupValues?.get(1)?.toLong(16)?.toInt()
+            if (observed == null) {
+                // The read fid answered with an exception parcel (e.g. -10011 on `way` for the
+                // interior-light state): report "no read-back", not a write mismatch.
+                Log.i(
+                    TAG,
+                    "AUTOSERVICE_DIAG action=$action accepted=true verified=unavailable " +
+                        "expected=${action.expectedReadBack} write=${write.trim()} read=${raw.trim()}",
+                )
+                return@withContext AutoserviceActuationResult(accepted = true, verified = null)
+            }
             val result = AutoserviceActuationResult(
                 accepted = true,
                 verified = observed == action.expectedReadBack,
@@ -560,6 +639,26 @@ class AdbOnDeviceClientImpl @Inject constructor(
             result
         } catch (e: Exception) {
             Log.w(TAG, "AUTOSERVICE_DIAG action=$action failed=${e.javaClass.simpleName}:${e.message}", e)
+            null
+        }
+    }
+
+    override suspend fun clearSystemLogBuffers(): Boolean = withContext(Dispatchers.IO) {
+        val p = protocol ?: return@withContext false
+        try {
+            p.exec(SYSTEM_LOG_CLEAR_CMD) != null
+        } catch (e: Exception) {
+            Log.w(TAG, "clearSystemLogBuffers failed: ${e.message}")
+            false
+        }
+    }
+
+    override suspend fun captureBydSystemLog(): String? = withContext(Dispatchers.IO) {
+        val p = protocol ?: return@withContext null
+        try {
+            p.exec(SYSTEM_LOG_CAPTURE_CMD)
+        } catch (e: Exception) {
+            Log.w(TAG, "captureBydSystemLog failed: ${e.message}")
             null
         }
     }
@@ -743,6 +842,19 @@ class AdbOnDeviceClientImpl @Inject constructor(
         // Allow only: service call autoservice <5|7|9> i32 <dev> i32 <fid>
         // Rejects tx=6 (setInt), tx=8 (setBuffer), and arbitrary shell.
         private val WRITE_BARRIER_REGEX = Regex("""^service call autoservice [579] i32 \d+ i32 -?\d+$""")
+
+        private const val SYSTEM_LOG_CLEAR_CMD = "logcat -b all -c"
+        /*
+         * Fixed diagnostic filter for the native-UI light investigation. On DLINK5 the
+         * framework logs feature writes as e.g. `AbsBYDAutoDevice: set featureID is ...`
+         * and state events as `BYDAutoSettingDevice: postEvent device_type: ...`.
+         * Our own app lines are excluded; the tail keeps the ADB shell reply small.
+         */
+        private const val SYSTEM_LOG_CAPTURE_CMD =
+            "logcat -d -b all -v time | " +
+                "grep -iE 'BYDAuto|featureID|featureId|InsideLight|inside_light|LightDevice|" +
+                "CarProperty|CarSetting|DiCarServer|light|lamp|autoservice' | " +
+                "grep -vE 'cloudevmate|scroodge|perflog' | tail -n 90"
 
         private const val BATCH_MARKER = "@vfas"
         private val BATCH_MARKER_REGEX = Regex("""^$BATCH_MARKER(\d+)$""")
