@@ -5,8 +5,8 @@ Actionable, prioritized task list. Milestone-level view lives in
 термины — в [`CONTEXT.md`](../CONTEXT.md); решения — в [`adr/`](adr/);
 инженерные заметки в [`project-notes.md`](project-notes.md).
 
-- **Обновлено:** 2026-12-28 · база: `main` @ `0.6.8c` (`versionCode 354`, тег `v0.6.8c` →
-  `dc9e3ef`).
+- **Обновлено:** 2026-12-28 · база: `main` @ `0.6.8.1` (`versionCode 355`, тег `v0.6.8.1` →
+  `f0b6bef`).
 - Приоритет: **P0** блокер · **P1** скоро · **P2** когда дойдут руки.
 - Статус: `todo` · `in-progress` · `blocked` · `shipped` (выпущено, но критерий
   приёмки ещё не подтверждён) · `done`.
