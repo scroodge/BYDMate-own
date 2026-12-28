@@ -28,6 +28,7 @@ class UpdateChecker @Inject constructor(
         private const val KEY_AUTO_CHECK = "auto_check_enabled"
         private const val KEY_LAST_SEEN_VERSION = "last_seen_version"
         private const val CHECK_INTERVAL_MS = 10 * 60 * 1000L // 10 minutes (protects only against repeated launches within one session)
+        private val VERSION_PART_REGEX = Regex("""^(\d+)(.*)$""")
 
         fun isAutoCheckEnabled(context: Context): Boolean =
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -45,6 +46,43 @@ class UpdateChecker @Inject constructor(
         fun setLastSeenVersion(context: Context, version: String) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_LAST_SEEN_VERSION, version).apply()
+        }
+
+        /**
+         * Compares dot-separated versions that may carry a letter suffix after any numeric part
+         * (`0.6.8`, `0.6.8a` … `0.6.8d`, `0.6.8.1`). A plain numeric part sorts before the same
+         * number with a suffix (`0.6.8` < `0.6.8a` < `0.6.8b`), and an extra numeric component
+         * sorts above any letter suffix of the preceding component (`0.6.8c` < `0.6.8.1`).
+         */
+        internal fun isNewerVersion(remote: String, local: String): Boolean {
+            val r = parseVersionParts(remote)
+            val l = parseVersionParts(local)
+            // Numeric parts first, so 0.6.8.1 is newer than 0.6.8c (numeric 4th part 1 > 0).
+            for (i in 0 until maxOf(r.size, l.size)) {
+                val rv = r.getOrNull(i)?.number ?: 0
+                val lv = l.getOrNull(i)?.number ?: 0
+                if (rv != lv) return rv > lv
+            }
+            // Numeric parts equal: compare letter suffixes; empty suffix sorts before any letter.
+            for (i in 0 until maxOf(r.size, l.size)) {
+                val rs = r.getOrNull(i)?.suffix.orEmpty()
+                val ls = l.getOrNull(i)?.suffix.orEmpty()
+                val cmp = rs.compareTo(ls)
+                if (cmp != 0) return cmp > 0
+            }
+            return false
+        }
+
+        private data class VersionPart(val number: Int, val suffix: String)
+
+        private fun parseVersionParts(version: String): List<VersionPart> {
+            val cleaned = version.trim().removePrefix("v").removePrefix("V")
+            return cleaned.split('.').mapNotNull { raw ->
+                val part = raw.trim()
+                val match = VERSION_PART_REGEX.matchEntire(part) ?: return@mapNotNull null
+                val number = match.groupValues[1].toIntOrNull() ?: return@mapNotNull null
+                VersionPart(number, match.groupValues[2].lowercase())
+            }
         }
     }
 
@@ -80,7 +118,7 @@ class UpdateChecker @Inject constructor(
         val currentVersion = getAppVersion(context)
 
         if (tagName.isEmpty()) throw Exception("Нет tag_name в ответе GitHub")
-        if (tagName == currentVersion || !isNewer(tagName, currentVersion)) {
+        if (tagName == currentVersion || !isNewerVersion(tagName, currentVersion)) {
             return@withContext null // genuinely up to date
         }
 
@@ -212,17 +250,5 @@ class UpdateChecker @Inject constructor(
         } catch (e: Exception) {
             "0.0.0"
         }
-    }
-
-    private fun isNewer(remote: String, local: String): Boolean {
-        val r = remote.split(".").mapNotNull { it.toIntOrNull() }
-        val l = local.split(".").mapNotNull { it.toIntOrNull() }
-        for (i in 0 until maxOf(r.size, l.size)) {
-            val rv = r.getOrElse(i) { 0 }
-            val lv = l.getOrElse(i) { 0 }
-            if (rv > lv) return true
-            if (rv < lv) return false
-        }
-        return false
     }
 }
