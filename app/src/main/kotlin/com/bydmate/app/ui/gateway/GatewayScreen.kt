@@ -203,6 +203,7 @@ fun GatewayScreen(
             buttonScale = state.floatingWidgetButtonScale,
             iconScale = state.floatingWidgetIconScale,
             autoHideEnabled = state.floatingWidgetAutoHideEnabled,
+            closeOnConfirmedAction = state.floatingWidgetCloseOnConfirmedAction,
             autoHideSeconds = state.floatingWidgetAutoHideSeconds,
             controls = state.floatingWidgetControls,
             standaloneEnabled = state.floatingWidgetStandalonePanelEnabled,
@@ -214,6 +215,7 @@ fun GatewayScreen(
             onButtonScaleChange = viewModel::setFloatingWidgetButtonScale,
             onIconScaleChange = viewModel::setFloatingWidgetIconScale,
             onAutoHideEnabledChange = viewModel::setFloatingWidgetAutoHideEnabled,
+            onCloseOnConfirmedActionChange = viewModel::setFloatingWidgetCloseOnConfirmedAction,
             onAutoHideSecondsChange = viewModel::setFloatingWidgetAutoHideSeconds,
             onControlsChange = viewModel::setFloatingWidgetControls,
             onStandaloneEnabledChange = viewModel::setFloatingWidgetStandalonePanelEnabled,
@@ -647,6 +649,7 @@ private fun FloatingWidgetCard(
     buttonScale: Float,
     iconScale: Float,
     autoHideEnabled: Boolean,
+    closeOnConfirmedAction: Boolean,
     autoHideSeconds: Int,
     controls: List<WidgetQuickControl>,
     standaloneEnabled: Boolean,
@@ -658,6 +661,7 @@ private fun FloatingWidgetCard(
     onButtonScaleChange: (Float) -> Unit,
     onIconScaleChange: (Float) -> Unit,
     onAutoHideEnabledChange: (Boolean) -> Unit,
+    onCloseOnConfirmedActionChange: (Boolean) -> Unit,
     onAutoHideSecondsChange: (Int) -> Unit,
     onControlsChange: (List<WidgetQuickControl>) -> Unit,
     onStandaloneEnabledChange: (Boolean) -> Unit,
@@ -890,6 +894,23 @@ private fun FloatingWidgetCard(
                         thumbColor = AccentBlue,
                         activeTrackColor = AccentBlue,
                     ),
+                )
+            }
+
+            Gap(8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(strings.widgetCloseOnConfirmedActionLabel, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(strings.widgetCloseOnConfirmedActionHint, color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp)
+                }
+                Switch(
+                    checked = closeOnConfirmedAction,
+                    onCheckedChange = onCloseOnConfirmedActionChange,
+                    colors = bydSwitchColors(),
                 )
             }
 
@@ -2349,6 +2370,8 @@ private data class GatewayStrings(
     val widgetIconSizeLabel: String,
     val widgetAutoHideLabel: String,
     val widgetAutoHideHint: String,
+    val widgetCloseOnConfirmedActionLabel: String,
+    val widgetCloseOnConfirmedActionHint: String,
     val widgetAutoHideDelayLabel: String,
     val widgetSecondsUnit: String,
     val widgetControlsTitle: String,
@@ -2483,6 +2506,8 @@ private fun gatewayStrings(language: String): GatewayStrings =
             widgetButtonSizeLabel = "Размер кнопок",
             widgetIconSizeLabel = "Размер иконок",
             widgetAutoHideLabel = "Автоскрытие панели",
+            widgetCloseOnConfirmedActionLabel = "Закрывать после подтверждения",
+            widgetCloseOnConfirmedActionHint = "Только всплывающая панель после подтверждённого изменения",
             widgetAutoHideHint = "Автоматически закрывать всплывающую панель после последнего нажатия",
             widgetAutoHideDelayLabel = "Таймаут скрытия",
             widgetSecondsUnit = "с",
@@ -2615,6 +2640,8 @@ private fun gatewayStrings(language: String): GatewayStrings =
             widgetButtonSizeLabel = "Button size",
             widgetIconSizeLabel = "Icon size",
             widgetAutoHideLabel = "Panel auto-hide",
+            widgetCloseOnConfirmedActionLabel = "Close on confirmation",
+            widgetCloseOnConfirmedActionHint = "Only the popup closes after a confirmed change",
             widgetAutoHideHint = "Automatically close the popup panel after the last press",
             widgetAutoHideDelayLabel = "Hide timeout",
             widgetSecondsUnit = "s",
@@ -2747,6 +2774,8 @@ private fun gatewayStrings(language: String): GatewayStrings =
             widgetButtonSizeLabel = "Памер кнопак",
             widgetIconSizeLabel = "Памер іконак",
             widgetAutoHideLabel = "Аўтасхаванне панэлі",
+            widgetCloseOnConfirmedActionLabel = "Закрываць пасля пацвярджэння",
+            widgetCloseOnConfirmedActionHint = "Толькі ўсплывальная панэль пасля пацверджанай змены",
             widgetAutoHideHint = "Аўтаматычна зачыняць усплывальную панэль пасля апошняга націску",
             widgetAutoHideDelayLabel = "Таймаўт схавання",
             widgetSecondsUnit = "с",

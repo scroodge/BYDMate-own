@@ -337,8 +337,11 @@ private fun QuickControlTile(
         val iconSide = (52f * buttonScale * iconScale).coerceAtMost(maxSide)
         Image(
             painter = painterResource(id = control.iconRes(level)),
-            contentDescription = control.label(),
+            contentDescription = control.label() + if (level == null) " — состояние неизвестно" else "",
             modifier = Modifier.size(iconSide.dp),
         )
+        if (level == null) {
+            Text("?", color = TextMuted, fontSize = 12.sp, modifier = Modifier.align(Alignment.TopEnd))
+        }
     }
 }

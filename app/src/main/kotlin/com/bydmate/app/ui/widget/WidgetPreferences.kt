@@ -13,6 +13,7 @@ data class WidgetPanelConfig(
     val buttonScale: Float = 1.0f,
     val iconScale: Float = 1.0f,
     val autoHideEnabled: Boolean = true,
+    val closeOnConfirmedAction: Boolean = false,
     val autoHideSeconds: Int = WidgetPreferences.PANEL_AUTO_HIDE_SECONDS_DEFAULT,
     val controls: List<WidgetQuickControl> = WidgetQuickControl.defaultOrder,
     val standaloneEnabled: Boolean = false,
@@ -181,6 +182,12 @@ class WidgetPreferences(private val prefs: SharedPreferences) {
         prefs.edit().putBoolean(KEY_PANEL_AUTO_HIDE_ENABLED, enabled).apply()
     }
 
+    fun isPanelCloseOnConfirmedAction(): Boolean = prefs.getBoolean(KEY_PANEL_CLOSE_ON_CONFIRMED_ACTION, false)
+
+    fun setPanelCloseOnConfirmedAction(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PANEL_CLOSE_ON_CONFIRMED_ACTION, enabled).apply()
+    }
+
     fun getPanelAutoHideSeconds(): Int =
         prefs.getInt(KEY_PANEL_AUTO_HIDE_SECONDS, PANEL_AUTO_HIDE_SECONDS_DEFAULT)
             .coerceIn(PANEL_AUTO_HIDE_SECONDS_MIN, PANEL_AUTO_HIDE_SECONDS_MAX)
@@ -267,6 +274,7 @@ class WidgetPreferences(private val prefs: SharedPreferences) {
         buttonScale = getPanelButtonScale(),
         iconScale = getPanelIconScale(),
         autoHideEnabled = isPanelAutoHideEnabled(),
+        closeOnConfirmedAction = isPanelCloseOnConfirmedAction(),
         autoHideSeconds = getPanelAutoHideSeconds(),
         controls = getPanelControls(),
         standaloneEnabled = isStandalonePanelEnabled(),
@@ -296,6 +304,7 @@ class WidgetPreferences(private val prefs: SharedPreferences) {
         const val KEY_PANEL_BUTTON_SCALE = "widget_panel_button_scale"
         const val KEY_PANEL_ICON_SCALE = "widget_panel_icon_scale"
         const val KEY_PANEL_AUTO_HIDE_ENABLED = "widget_panel_auto_hide_enabled"
+        const val KEY_PANEL_CLOSE_ON_CONFIRMED_ACTION = "widget_panel_close_on_confirmed_action"
         const val KEY_PANEL_AUTO_HIDE_SECONDS = "widget_panel_auto_hide_seconds"
         const val KEY_PANEL_CONTROLS = "widget_panel_controls"
         const val KEY_PANEL_DRL_MIGRATED = "widget_panel_drl_migrated"
@@ -329,6 +338,7 @@ class WidgetPreferences(private val prefs: SharedPreferences) {
             KEY_PANEL_BUTTON_SCALE,
             KEY_PANEL_ICON_SCALE,
             KEY_PANEL_AUTO_HIDE_ENABLED,
+            KEY_PANEL_CLOSE_ON_CONFIRMED_ACTION,
             KEY_PANEL_AUTO_HIDE_SECONDS,
             KEY_PANEL_CONTROLS,
             KEY_STANDALONE_PANEL_ENABLED,

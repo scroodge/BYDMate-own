@@ -27,7 +27,7 @@ class WidgetQuickCommandExecutor @Inject constructor(
     private val adbClient: AdbOnDeviceClient,
 ) {
     sealed interface Result {
-        data class Sent(val message: String) : Result
+        data class Sent(val message: String, val verified: Boolean, val changed: Boolean = true) : Result
         data class Rejected(val reason: String) : Result
         data object Failed : Result
     }
@@ -36,7 +36,7 @@ class WidgetQuickCommandExecutor @Inject constructor(
      * Current quick-control state read straight from autoservice (read fids verified on car `way`,
      * docs/AUTOSERVICE_ACTUATION.md). Brightness is the head-unit screen setting read over the
      * same on-device ADB shell. Rear-window defrost has no read-back fid and is intentionally
-     * omitted so the controller's optimistic value survives a refresh.
+     * omitted because its actual state cannot be confirmed.
      */
     suspend fun readQuickControlStates(): Map<WidgetQuickControl, Int?> {
         if (!ensureAdb()) return emptyMap()
@@ -103,66 +103,48 @@ class WidgetQuickCommandExecutor @Inject constructor(
             // Separate per-seat seat heaters: 0 off / 1 level 1 / 2 level 2.
             WidgetQuickControl.DRIVER_SEAT_HEAT -> {
                 val action = heatLevelAction(control, level) ?: return Result.Failed
-                if (runVerifiedActions(listOf(action))) {
-                    Result.Sent("Подогрев водителя: ${levelLabel(level)}")
-                } else Result.Failed
+                runVerifiedActions(listOf(action), "Подогрев водителя: ${levelLabel(level)}")
             }
             WidgetQuickControl.PASSENGER_SEAT_HEAT -> {
                 val action = heatLevelAction(control, level) ?: return Result.Failed
-                if (runVerifiedActions(listOf(action))) {
-                    Result.Sent("Подогрев пассажира: ${levelLabel(level)}")
-                } else Result.Failed
+                runVerifiedActions(listOf(action), "Подогрев пассажира: ${levelLabel(level)}")
             }
             // Separate per-seat ventilation: 0 off / 1 level 1 / 2 level 2.
             WidgetQuickControl.DRIVER_SEAT_VENT -> {
                 val action = ventLevelAction(control, level) ?: return Result.Failed
-                if (runVerifiedActions(listOf(action))) {
-                    Result.Sent("Обдув водителя: ${levelLabel(level)}")
-                } else Result.Failed
+                runVerifiedActions(listOf(action), "Обдув водителя: ${levelLabel(level)}")
             }
             WidgetQuickControl.PASSENGER_SEAT_VENT -> {
                 val action = ventLevelAction(control, level) ?: return Result.Failed
-                if (runVerifiedActions(listOf(action))) {
-                    Result.Sent("Обдув пассажира: ${levelLabel(level)}")
-                } else Result.Failed
+                runVerifiedActions(listOf(action), "Обдув пассажира: ${levelLabel(level)}")
             }
             WidgetQuickControl.REAR_DEFROST -> {
                 val action = if (enabled) AutoserviceActuation.AC_REAR_DEFROST_ON
                 else AutoserviceActuation.AC_REAR_DEFROST_OFF
-                if (runVerifiedActions(listOf(action))) {
-                    Result.Sent("Заднее стекло: ${if (enabled) "включено" else "выключено"}")
-                } else Result.Failed
+                runVerifiedActions(listOf(action), "Заднее стекло: ${if (enabled) "включено" else "выключено"}")
             }
             WidgetQuickControl.RECIRCULATION -> {
                 val action = if (enabled) AutoserviceActuation.AC_RECIRCULATION_INTERNAL
                 else AutoserviceActuation.AC_RECIRCULATION_FRESH
-                if (runVerifiedActions(listOf(action))) {
-                    Result.Sent("Рециркуляция: ${if (enabled) "внутренний воздух" else "наружный воздух"}")
-                } else Result.Failed
+                runVerifiedActions(listOf(action), "Рециркуляция: ${if (enabled) "внутренний воздух" else "наружный воздух"}")
             }
             WidgetQuickControl.AUTO_CLIMATE -> {
                 val action = if (enabled) AutoserviceActuation.AC_AUTO else AutoserviceActuation.AC_MANUAL
-                if (runVerifiedActions(listOf(action))) {
-                    Result.Sent("Авто-обдув: ${if (enabled) "включено" else "выключено"}")
-                } else Result.Failed
+                runVerifiedActions(listOf(action), "Авто-обдув: ${if (enabled) "включено" else "выключено"}")
             }
             WidgetQuickControl.WIPER_SERVICE -> {
                 val action = if (enabled) AutoserviceActuation.WIPER_SERVICE_ON
                 else AutoserviceActuation.WIPER_SERVICE_OFF
-                if (runVerifiedActions(listOf(action))) {
-                    Result.Sent("Сервис дворников: ${if (enabled) "включено" else "выключено"}")
-                } else Result.Failed
+                runVerifiedActions(listOf(action), "Сервис дворников: ${if (enabled) "включено" else "выключено"}")
             }
             WidgetQuickControl.DRL -> {
                 val action = if (enabled) AutoserviceActuation.DRL_ON else AutoserviceActuation.DRL_OFF
-                if (runVerifiedActions(listOf(action))) {
-                    Result.Sent("ДХО: ${if (enabled) "включено" else "выключено"}")
-                } else Result.Failed
+                runVerifiedActions(listOf(action), "ДХО: ${if (enabled) "включено" else "выключено"}")
             }
             WidgetQuickControl.BRIGHTNESS -> {
                 val day = level == 1
                 val ok = runCatching { adbClient.setScreenBrightness(day = day) }.getOrDefault(false)
-                if (ok) Result.Sent("Яркость планшета: ${if (day) "день" else "ночь"}")
+                if (ok) Result.Sent("Яркость планшета: ${if (day) "день" else "ночь"}", verified = true)
                 else Result.Failed
             }
         }
@@ -178,11 +160,9 @@ class WidgetQuickCommandExecutor @Inject constructor(
         )?.firstOrNull() ?: return Result.Failed
         if (current !in FAN_MIN..FAN_MAX) return Result.Failed
         val next = (current + delta).coerceIn(FAN_MIN, FAN_MAX)
-        if (next == current) return Result.Sent("Вентилятор: $next (предел)")
+        if (next == current) return Result.Sent("Вентилятор: $next (предел)", verified = true, changed = false)
         val action = fanLevelAction(next) ?: return Result.Failed
-        return if (runVerifiedActions(listOf(action))) {
-            Result.Sent("Вентилятор: $next")
-        } else Result.Failed
+        return runVerifiedActions(listOf(action), "Вентилятор: $next")
     }
 
     /** Two-finger vertical swipe on the compact widget: step cabin temperature 17..33 °C by [delta]. */
@@ -195,11 +175,9 @@ class WidgetQuickCommandExecutor @Inject constructor(
         )?.firstOrNull() ?: return Result.Failed
         if (current !in TEMP_MIN..TEMP_MAX) return Result.Failed
         val next = (current + delta).coerceIn(TEMP_MIN, TEMP_MAX)
-        if (next == current) return Result.Sent("Температура: $next°C (предел)")
+        if (next == current) return Result.Sent("Температура: $next°C (предел)", verified = true, changed = false)
         val action = temperatureAction(next) ?: return Result.Failed
-        return if (runVerifiedActions(listOf(action))) {
-            Result.Sent("Температура: $next°C")
-        } else Result.Failed
+        return runVerifiedActions(listOf(action), "Температура: $next°C")
     }
 
     private suspend fun ensureAdb(): Boolean {
@@ -211,15 +189,19 @@ class WidgetQuickCommandExecutor @Inject constructor(
      * Executes fixed actions one after another. Verified read-back is retried without resending
      * the write, because autoservice can acknowledge before the controller reports the new state.
      */
-    private suspend fun runVerifiedActions(actions: List<AutoserviceActuation>): Boolean {
+    private suspend fun runVerifiedActions(actions: List<AutoserviceActuation>, message: String): Result {
+        var verified = true
         for (action in actions) {
-            val outcome = adbClient.executeAutoserviceActuation(action) ?: return false
-            if (!outcome.accepted) return false
+            val outcome = adbClient.executeAutoserviceActuation(action) ?: return Result.Failed
+            if (!outcome.accepted) return Result.Failed
             if (outcome.verified == true) continue
-            if (outcome.verified == null) continue  // action has no read-back fid
-            if (!waitForActionState(action)) return false
+            if (outcome.verified == null) {
+                verified = false // accepted, but no read-back fid
+                continue
+            }
+            if (!waitForActionState(action)) return Result.Failed
         }
-        return true
+        return Result.Sent(message, verified)
     }
 
     private suspend fun waitForActionState(action: AutoserviceActuation): Boolean {
@@ -232,6 +214,16 @@ class WidgetQuickCommandExecutor @Inject constructor(
         }
         return false
     }
+}
+
+internal fun WidgetQuickCommandExecutor.Result.confirmedChange(): Boolean =
+    this is WidgetQuickCommandExecutor.Result.Sent && verified && changed
+
+internal fun WidgetQuickCommandExecutor.Result.displayMessage(): String = when (this) {
+    is WidgetQuickCommandExecutor.Result.Sent ->
+        if (verified) message else "Команда отправлена, состояние не подтверждено"
+    is WidgetQuickCommandExecutor.Result.Rejected -> "Команда отклонена: $reason"
+    WidgetQuickCommandExecutor.Result.Failed -> "Не удалось подтвердить команду"
 }
 
 // Read fids used by the widget's state refresh (verified on car `way`, docs/AUTOSERVICE_ACTUATION.md).

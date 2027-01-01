@@ -169,6 +169,7 @@ data class SettingsUiState(
     val floatingWidgetButtonScale: Float = 1.0f,
     val floatingWidgetIconScale: Float = 1.0f,
     val floatingWidgetAutoHideEnabled: Boolean = true,
+    val floatingWidgetCloseOnConfirmedAction: Boolean = false,
     val floatingWidgetAutoHideSeconds: Int = com.bydmate.app.ui.widget.WidgetPreferences.PANEL_AUTO_HIDE_SECONDS_DEFAULT,
     val floatingWidgetControls: List<WidgetQuickControl> = WidgetQuickControl.defaultOrder,
     /** Standalone large button panel placed on the home screen without tapping the compact widget. */
@@ -427,6 +428,7 @@ class SettingsViewModel @Inject constructor(
                 floatingWidgetButtonScale = prefs.getPanelButtonScale(),
                 floatingWidgetIconScale = prefs.getPanelIconScale(),
                 floatingWidgetAutoHideEnabled = prefs.isPanelAutoHideEnabled(),
+                floatingWidgetCloseOnConfirmedAction = prefs.isPanelCloseOnConfirmedAction(),
                 floatingWidgetAutoHideSeconds = prefs.getPanelAutoHideSeconds(),
                 floatingWidgetControls = prefs.getPanelControls(),
                 floatingWidgetStandalonePanelEnabled = prefs.isStandalonePanelEnabled(),
@@ -476,6 +478,12 @@ class SettingsViewModel @Inject constructor(
         val prefs = com.bydmate.app.ui.widget.WidgetPreferences(appContext)
         prefs.setPanelAutoHideEnabled(enabled)
         _uiState.update { it.copy(floatingWidgetAutoHideEnabled = prefs.isPanelAutoHideEnabled()) }
+    }
+
+    fun setFloatingWidgetCloseOnConfirmedAction(enabled: Boolean) {
+        val prefs = com.bydmate.app.ui.widget.WidgetPreferences(appContext)
+        prefs.setPanelCloseOnConfirmedAction(enabled)
+        _uiState.update { it.copy(floatingWidgetCloseOnConfirmedAction = prefs.isPanelCloseOnConfirmedAction()) }
     }
 
     fun setFloatingWidgetAutoHideSeconds(seconds: Int) {

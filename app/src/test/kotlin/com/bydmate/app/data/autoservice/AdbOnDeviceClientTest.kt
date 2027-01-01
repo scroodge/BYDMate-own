@@ -142,7 +142,7 @@ class AdbOnDeviceClientTest {
 
         val result = widget.set(WidgetQuickControl.DRIVER_SEAT_HEAT, level = 0)
 
-        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев водителя: выключено"), result)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев водителя: выключено", verified = true), result)
         assertEquals(listOf(driverWrite, driverRead), fake.execCalls)
     }
 
@@ -158,7 +158,7 @@ class AdbOnDeviceClientTest {
 
         val result = widget.set(WidgetQuickControl.PASSENGER_SEAT_HEAT, level = 2)
 
-        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев пассажира: уровень 2"), result)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев пассажира: уровень 2", verified = true), result)
         assertEquals(listOf(passengerWrite, passengerRead), fake.execCalls)
     }
 
@@ -174,7 +174,7 @@ class AdbOnDeviceClientTest {
 
         val result = widget.set(WidgetQuickControl.DRIVER_SEAT_HEAT, level = 1)
 
-        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев водителя: уровень 1"), result)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев водителя: уровень 1", verified = true), result)
         assertEquals(listOf(write, read), fake.execCalls)
     }
 
@@ -192,7 +192,7 @@ class AdbOnDeviceClientTest {
 
         val result = widget.set(WidgetQuickControl.DRIVER_SEAT_HEAT, level = 0)
 
-        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев водителя: выключено"), result)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Подогрев водителя: выключено", verified = true), result)
         assertEquals(listOf(write, read, retryRead), fake.execCalls)
     }
 
@@ -208,7 +208,7 @@ class AdbOnDeviceClientTest {
 
         val result = widget.set(WidgetQuickControl.DRIVER_SEAT_VENT, level = 2)
 
-        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Обдув водителя: уровень 2"), result)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Обдув водителя: уровень 2", verified = true), result)
         assertEquals(listOf(write, read), fake.execCalls)
     }
 
@@ -224,7 +224,7 @@ class AdbOnDeviceClientTest {
 
         val result = widget.set(WidgetQuickControl.PASSENGER_SEAT_VENT, level = 0)
 
-        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Обдув пассажира: выключено"), result)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Обдув пассажира: выключено", verified = true), result)
         assertEquals(listOf(write, read), fake.execCalls)
     }
 
@@ -248,11 +248,11 @@ class AdbOnDeviceClientTest {
         val widget = WidgetQuickCommandExecutor(newClient(fake))
 
         assertEquals(
-            WidgetQuickCommandExecutor.Result.Sent("ДХО: включено"),
+            WidgetQuickCommandExecutor.Result.Sent("ДХО: включено", verified = true),
             widget.set(WidgetQuickControl.DRL, level = 1),
         )
         assertEquals(
-            WidgetQuickCommandExecutor.Result.Sent("ДХО: выключено"),
+            WidgetQuickCommandExecutor.Result.Sent("ДХО: выключено", verified = true),
             widget.set(WidgetQuickControl.DRL, level = 0),
         )
         assertEquals(listOf(writeOn, readOn, writeOff, readOn), fake.execCalls)
@@ -271,8 +271,8 @@ class AdbOnDeviceClientTest {
         val on = widget.set(WidgetQuickControl.REAR_DEFROST, level = 1)
         val off = widget.set(WidgetQuickControl.REAR_DEFROST, level = 0)
 
-        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Заднее стекло: включено"), on)
-        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Заднее стекло: выключено"), off)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Заднее стекло: включено", verified = false), on)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Заднее стекло: выключено", verified = false), off)
         assertEquals(listOf(writeOn, writeOff), fake.execCalls)
     }
 
@@ -329,7 +329,7 @@ class AdbOnDeviceClientTest {
 
         val result = widget.set(WidgetQuickControl.BRIGHTNESS, level = 1)
 
-        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Яркость планшета: день"), result)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Яркость планшета: день", verified = true), result)
         assertEquals(
             listOf(
                 "settings put system screen_brightness_mode 0",
@@ -354,7 +354,7 @@ class AdbOnDeviceClientTest {
 
         val result = widget.adjustFanSpeed(+1)
 
-        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Вентилятор: 4"), result)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Вентилятор: 4", verified = true), result)
         assertEquals(listOf(readAll, write, readBack), fake.execCalls)
     }
 
@@ -372,7 +372,7 @@ class AdbOnDeviceClientTest {
 
         val result = widget.adjustTemperature(-1)
 
-        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Температура: 23°C"), result)
+        assertEquals(WidgetQuickCommandExecutor.Result.Sent("Температура: 23°C", verified = true), result)
         assertEquals(listOf(readAll, write, readBack), fake.execCalls)
     }
 
