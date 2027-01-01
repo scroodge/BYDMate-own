@@ -87,9 +87,11 @@ object WidgetController {
     private var standalonePanelParams: WindowManager.LayoutParams? = null
 
     private var commandScope: CoroutineScope? = null
-    private var commandPendingState = mutableStateOf(false)
+    private val commandGate = WidgetCommandGate()
     /** Toggle state per quick control; read directly from autoservice when the panel opens. */
     private val quickStates = mutableStateOf<Map<WidgetQuickControl, Int?>>(emptyMap())
+    // Last requested (not observed) level is only a toggle fallback for controls without read-back.
+    private val requestedLevels = mutableMapOf<WidgetQuickControl, Int>()
 
     private var dataScope: CoroutineScope? = null
     private var dataJob: Job? = null
@@ -139,8 +141,9 @@ object WidgetController {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
             commandScope = scope
             scope.launch {
-                WidgetAutoOffTimers.events.collect { control ->
-                    quickStates.value = quickStates.value + (control to 0)
+                WidgetAutoOffTimers.events.collect { event ->
+                    requestedLevels[event.control] = 0
+                    quickStates.value = quickStates.value + (event.control to if (event.verified) 0 else null)
                 }
             }
         }
@@ -246,9 +249,9 @@ object WidgetController {
                     alpha = alphaState.value,
                     config = panelConfigState.value,
                     isStandalone = true,
-                    commandPending = commandPendingState.value,
+                    commandPending = commandGate.pending,
                     states = quickStates.value,
-                    onToggle = ::toggleQuickControl,
+                    onToggle = { toggleQuickControl(it, fromPopup = false) },
                     onDragHeader = ::dragStandalonePanel,
                     onDragEnd = ::saveStandalonePanelPosition,
                 )
@@ -310,7 +313,7 @@ object WidgetController {
         dataScope = null
         commandScope?.cancel()
         commandScope = null
-        commandPendingState.value = false
+        commandGate.cancelScope()
 
         hideTrashZone()
         hideQuickControls()
@@ -563,9 +566,9 @@ object WidgetController {
                     alpha = alphaState.value,
                     config = panelConfigState.value,
                     isStandalone = false,
-                    commandPending = commandPendingState.value,
+                    commandPending = commandGate.pending,
                     states = quickStates.value,
-                    onToggle = ::toggleQuickControl,
+                    onToggle = { toggleQuickControl(it, fromPopup = true) },
                 )
             }
         }
@@ -586,7 +589,7 @@ object WidgetController {
     private fun hideQuickControls() {
         autoHideJob?.cancel()
         autoHideJob = null
-        commandPendingState.value = false
+        // Visibility is unrelated to the lifetime of an in-flight command.
         quickControlsView?.let { view ->
             try { wm?.removeView(view) } catch (_: Exception) {}
         }
@@ -769,6 +772,7 @@ object WidgetController {
 
     private fun refreshQuickControlStates(context: Context) {
         val scope = commandScope ?: return
+        val revision = commandGate.revision
         scope.launch {
             val read = try {
                 quickExecutor(context).readQuickControlStates()
@@ -776,24 +780,27 @@ object WidgetController {
                 Log.w(TAG, "quick-control state read failed: ${e.message}")
                 emptyMap()
             }
-            quickStates.value = quickStates.value + read
+            if (!commandGate.canApplyRead(revision)) return@launch
+            quickStates.value = WidgetQuickControl.values().associateWith { read[it] }
+            read.filterValues { it != null }.keys.forEach { requestedLevels.remove(it) }
         }
     }
 
-    private fun toggleQuickControl(control: WidgetQuickControl) {
+    private fun toggleQuickControl(control: WidgetQuickControl, fromPopup: Boolean) {
         val context = (quickControlsView ?: standalonePanelView ?: widgetView)?.context ?: return
         val appCtx = context.applicationContext
         restartQuickControlsAutoHide(appCtx)
-        if (commandPendingState.value) return
-        WidgetBeep.play()
-        val next = nextQuickControlLevel(control, quickStates.value[control])
-        sendQuickControl(appCtx, control, level = next)
+        if (commandGate.pending) return
+        val current = quickStates.value[control] ?: requestedLevels[control]
+        val next = nextQuickControlLevel(control, current)
+        sendQuickControl(appCtx, control, level = next, fromPopup = fromPopup)
     }
 
-    private fun sendQuickControl(context: Context, control: WidgetQuickControl, level: Int) {
-        if (commandPendingState.value) return
+    private fun sendQuickControl(context: Context, control: WidgetQuickControl, level: Int, fromPopup: Boolean) {
+        if (commandGate.pending) return
         val scope = commandScope ?: return
-        commandPendingState.value = true
+        val revision = commandGate.begin() ?: return
+        val popupAtStart = if (fromPopup) quickControlsView else null
         scope.launch {
             val result = try {
                 quickExecutor(context).set(control, level)
@@ -801,9 +808,17 @@ object WidgetController {
                 Log.e(TAG, "quick control failed: ${e.message}")
                 WidgetQuickCommandExecutor.Result.Failed
             }
-            commandPendingState.value = false
+            if (!commandGate.finish(revision)) return@launch
             if (result is WidgetQuickCommandExecutor.Result.Sent) {
-                quickStates.value = quickStates.value + (control to level)
+                requestedLevels[control] = level
+                quickStates.value = quickStates.value + (control to if (result.verified) level else null)
+                if (result.confirmedChange()) {
+                    WidgetBeep.play()
+                    if (popupAtStart != null && popupAtStart === quickControlsView &&
+                        WidgetPreferences(context).isPanelCloseOnConfirmedAction()) {
+                        hideQuickControls()
+                    }
+                }
                 if (level > 0) {
                     // Levels 1→2 must not restart the same 15-minute window.
                     val deadline = WidgetPreferences(context).getTimerDeadline(control)
@@ -814,13 +829,10 @@ object WidgetController {
                     WidgetAutoOffTimers.cancel(context, control)
                 }
             } else {
+                quickStates.value = quickStates.value + (control to null)
                 refreshQuickControlStates(context)
             }
-            val message = when (result) {
-                is WidgetQuickCommandExecutor.Result.Sent -> result.message
-                is WidgetQuickCommandExecutor.Result.Rejected -> "Команда отклонена: ${result.reason}"
-                WidgetQuickCommandExecutor.Result.Failed -> "Не удалось выполнить команду"
-            }
+            val message = result.displayMessage()
             try {
                 android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
             } catch (_: Exception) {}
@@ -828,10 +840,9 @@ object WidgetController {
     }
 
     private fun handleTwoFingerGesture(context: Context, swipe: TwoFingerSwipe) {
-        if (commandPendingState.value) return
+        if (commandGate.pending) return
         val scope = commandScope ?: return
-        WidgetBeep.play()
-        commandPendingState.value = true
+        val revision = commandGate.begin() ?: return
         val appCtx = context.applicationContext
         scope.launch {
             val result = try {
@@ -846,12 +857,9 @@ object WidgetController {
                 Log.e(TAG, "two-finger gesture failed: ${e.message}")
                 WidgetQuickCommandExecutor.Result.Failed
             }
-            commandPendingState.value = false
-            val message = when (result) {
-                is WidgetQuickCommandExecutor.Result.Sent -> result.message
-                is WidgetQuickCommandExecutor.Result.Rejected -> "Команда отклонена: ${result.reason}"
-                WidgetQuickCommandExecutor.Result.Failed -> "Не удалось выполнить команду"
-            }
+            if (!commandGate.finish(revision)) return@launch
+            if (result.confirmedChange()) WidgetBeep.play()
+            val message = result.displayMessage()
             try {
                 android.widget.Toast.makeText(appCtx, message, android.widget.Toast.LENGTH_SHORT).show()
             } catch (_: Exception) {}

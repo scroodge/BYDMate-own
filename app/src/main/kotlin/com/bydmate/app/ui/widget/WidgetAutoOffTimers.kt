@@ -41,8 +41,9 @@ object WidgetAutoOffTimers {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val jobs = mutableMapOf<WidgetQuickControl, Job>()
-    private val _events = MutableSharedFlow<WidgetQuickControl>(extraBufferCapacity = 8)
-    val events: SharedFlow<WidgetQuickControl> = _events
+    data class Event(val control: WidgetQuickControl, val verified: Boolean)
+    private val _events = MutableSharedFlow<Event>(extraBufferCapacity = 8)
+    val events: SharedFlow<Event> = _events
 
     @Volatile private var appContext: Context? = null
     private var initialized = false
@@ -118,14 +119,15 @@ object WidgetAutoOffTimers {
 
         val minutes = autoOffMinutes(control) ?: 0
         if (result is WidgetQuickCommandExecutor.Result.Sent) {
-            WidgetBeep.play()
-            _events.tryEmit(control)
+            if (result.confirmedChange()) WidgetBeep.play()
+            _events.tryEmit(Event(control, result.verified))
             val suffix = if (control == WidgetQuickControl.RECIRCULATION) {
                 "переключено на наружный воздух"
             } else {
                 "выключено"
             }
-            toast(context, "Таймер $minutes мин: ${autoOffName(control)} — $suffix")
+            toast(context, if (result.verified) "Таймер $minutes мин: ${autoOffName(control)} — $suffix"
+                else "Таймер $minutes мин: команда отправлена, состояние не подтверждено")
         } else {
             val reason = (result as? WidgetQuickCommandExecutor.Result.Rejected)?.reason
                 ?.let { " ($it)" } ?: ""

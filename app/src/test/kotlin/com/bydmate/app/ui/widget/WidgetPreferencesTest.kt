@@ -19,6 +19,16 @@ class WidgetPreferencesTest {
     }
 
     @Test
+    fun `close after confirmed action is opt in independent of auto hide`() {
+        assertFalse(prefs.isPanelCloseOnConfirmedAction())
+        prefs.setPanelAutoHideEnabled(false)
+        prefs.setPanelCloseOnConfirmedAction(true)
+        assertTrue(prefs.isPanelCloseOnConfirmedAction())
+        assertFalse(prefs.isPanelAutoHideEnabled())
+        assertTrue(prefs.getPanelConfig().closeOnConfirmedAction)
+    }
+
+    @Test
     fun `enabled defaults to false`() {
         assertFalse(prefs.isEnabled())
     }
